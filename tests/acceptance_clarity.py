@@ -1,0 +1,241 @@
+"""Production Clarity UI acceptance against an isolated, local real Service.
+
+Exercises the built Vite UI in ui/ over the real HTTP handler and Service
+without touching live Clash, network, or user data directories.
+"""
+from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import re
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+import yaml
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'backend'))
+sys.path.insert(0, str(ROOT / 'tests'))
+from diagnostics import diagnosis
+from main import handler
+from service import Service
+from test_service import FakeDetector, FakeNetwork
+
+
+def main():
+    output = ROOT / 'test-results' / 'clarity'
+    output.mkdir(parents=True, exist_ok=True)
+    checks = []
+
+    with tempfile.TemporaryDirectory(prefix='fixture-', dir=output) as temporary:
+        service = Service(
+            Path(temporary), Path('never-started.exe'), roots=[], start=False,
+            detector=FakeDetector(), network=FakeNetwork()
+        )
+        service.save_settings({'paused': True})
+
+        def add_source(name, names, port):
+            return service.subscriptions.add(name, text=yaml.safe_dump({
+                'proxies': [
+                    {'name': line, 'type': 'trojan', 'server': 'fixture.invalid',
+                     'port': port, 'password': 'fixture-only'}
+                    for line in names
+                ]
+            }, allow_unicode=True))
+
+        primary = add_source('星链专线 · Pro', [
+            '日本 · 东京原生 01', '新加坡 · 狮城专线 02', '美国 · 硅谷 CN2',
+            '香港 · 葵涌 IEPL', '英国 · 伦敦超时', '台湾 · 台北旧评'
+        ], 443)
+        secondary = add_source('原生家宽 · 住宅', ['日本 · 东京住宅'], 444)
+        lines = service.subscriptions.nodes(primary)
+        other = service.subscriptions.nodes(secondary)[0]
+        now = datetime.now(timezone.utc)
+
+        def ok_result(node, ip, score, delay=52, claude_score=96, when=None):
+            stamp = (when or now).isoformat()
+            return {
+                'status': 'ok', 'ip': ip, 'score': score, 'route_verified': True,
+                'fingerprint': node['fingerprint'], 'checked_at': stamp,
+                'claude_trust': {'ip': ip, 'status': 'ok', 'score': claude_score,
+                                 'label': '不可访问' if claude_score == 0 else '极度纯净'},
+                'connectivity': {'status': 'ok', 'delay_ms': delay, 'checked_at': stamp},
+            }
+
+        service.store.add(lines[0], ok_result(lines[0], '103.152.220.41', 4, 48, 96, now - timedelta(minutes=2)))
+        service.store.add(lines[1], ok_result(lines[1], '154.21.89.114', 11, 62, 91, now - timedelta(minutes=3)))
+        service.store.add(lines[2], ok_result(lines[2], '203.0.113.18', 12, 138, 88, now - timedelta(hours=2)))
+        service.store.add(lines[2], ok_result(lines[2], '198.51.100.42', 14, 142, 89, now - timedelta(minutes=4)))
+        service.store.add(lines[3], ok_result(lines[3], '45.144.22.90', 18, 28, 0, now - timedelta(minutes=5)))
+        service.store.add(lines[4], {
+            'status': 'error', 'checked_at': now.isoformat(), 'fingerprint': lines[4]['fingerprint'],
+            'error': '连接超时', 'connectivity': {'status': 'timeout'},
+            'diagnosis': diagnosis('line', 'connect_timeout', '连接超时',
+                                   '两次探测均未响应。', ['Cloudflare 204 超时', 'Google 204 超时'], '稍后重试'),
+        })
+        service.store.add(lines[5], ok_result(lines[5], '114.32.78.209', 8, 55, 93, now - timedelta(days=2)))
+        service.store.add(other, ok_result(other, '133.106.54.18', 2, 58, 99, now - timedelta(minutes=1)))
+        service.favorite(lines[0]['id'], True)
+        service.favorite(lines[1]['id'], True)
+        service.favorite(other['id'], True)
+
+        # Seed minimal quality history for Quality view verification
+        service.save_settings({'quality': {**service.quality.plan, 'all': True, 'enabled': True}})
+        now_ts = int(now.timestamp())
+        for idx, n in enumerate([lines[0], lines[1], lines[2], lines[3], other]):
+            for step in range(8):
+                at = now_ts - (7 - step) * 600
+                service.quality.save(n, {
+                    'at': at, 'regular': True, 'status': 'up', 'first': True,
+                    'ms': 48 + idx * 12, 'ip': f'103.152.220.{40 + idx}', 'ip_source': 'cf',
+                }, at, 60, cost=20000)
+
+        class FixtureControl:
+            selection_lock = threading.RLock()
+            selected = lines[1]['name']
+            calls = []
+            synced_ids = [n['id'] for n in lines]
+
+            def status(self, profile):
+                allowed = profile == primary
+                return {
+                    'profile_id': profile, 'available': allowed, 'can_switch': allowed,
+                    'reason': '' if allowed else '不是当前 Clash 列表', 'mode': 'rule',
+                    'switchable_ids': self.synced_ids if allowed else [],
+                    'groups': [{'name': '节点选择', 'selected': self.selected,
+                                'members': [n['name'] for n in lines]}] if allowed else [],
+                }
+
+            def select(self, profile, node_id, group):
+                assert profile == primary and group == '节点选择'
+                self.selected = next(n['name'] for n in lines if n['id'] == node_id)
+                self.calls.append((profile, node_id, group))
+                return {'verified': True, 'persisted': True, 'selected': self.selected, 'group': group}
+
+        control = FixtureControl()
+        service.control = control
+        service.ping0_runner.query = lambda ip: {'status': 'ok', 'ip': ip, 'score': 6, 'label': '极度纯净'}
+        service.ping0_runner.opener = lambda url: (_ for _ in ()).throw(AssertionError('Unexpected browser open'))
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler(service, 'fixture-token', ROOT / 'ui'))
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        origin = f'http://127.0.0.1:{server.server_port}'
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        try:
+            with opener.open(origin + '/') as resp:
+                html = resp.read().decode()
+                assert "script-src 'self'" in resp.headers.get('Content-Security-Policy', '')
+            assets = re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
+            assert assets, 'ui/ must contain built Vite assets'
+            try:
+                opener.open(origin + '/api/state')
+                raise AssertionError('Unauthenticated API access must fail')
+            except urllib.error.HTTPError as err:
+                assert err.code == 403
+            checks.append('asset CSP & auth boundary ok')
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True)
+                page = browser.new_page(viewport={'width': 1360, 'height': 860}, device_scale_factor=1.5)
+                page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin + '/') else r.abort())
+                page.set_default_timeout(12000)
+                errors = []
+                page.on('pageerror', lambda e: errors.append(str(e)))
+
+                page.goto(origin + '/#token=fixture-token')
+                # 1. 线路页与顶部使用中状态条
+                expect(page.locator('.cl-now-bar')).to_contain_text('新加坡 · 狮城专线 02')
+                expect(page.locator('#candidates .r-card')).to_have_count(5)
+                assert not page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth')
+                page.screenshot(path=str(output / '01-lines.png'))
+                checks.append('lines view & active bar ok')
+
+                # 2. 点击首选卡换用，核验持久化调用
+                best_card = page.locator(f'.r-card[data-node="{lines[0]["id"]}"]')
+                best_card.locator('[data-action="switch"]').click()
+                expect(page.locator('#toast')).to_contain_text('已换用并保存')
+                expect(page.locator('.cl-now-bar')).to_contain_text('日本 · 东京原生 01')
+                assert control.calls[-1][1] == lines[0]['id']
+                checks.append('one-click switch verified')
+
+                # 3. 点击卡片标题打开右侧检查器抽屉 + Ping0 补测 + 换算说明
+                page.locator(f'.r-card[data-node="{lines[0]["id"]}"] .cl-card-name').click()
+                insp = page.locator('.cl-inspector')
+                expect(insp).to_be_visible()
+                expect(insp).to_contain_text('日本 · 东京原生 01')
+                insp.get_by_role('button', name='Ping0 补测').click()
+                expect(insp).to_contain_text('94')
+                page.screenshot(path=str(output / '02-inspector.png'))
+                insp.get_by_role('tab', name='换算说明').click()
+                expect(insp).to_contain_text('100 − 4 = 96 分')
+                page.keyboard.press('Escape')
+                expect(insp).to_have_count(0)
+                checks.append('inspector drawer & Ping0 & risk tabs ok')
+
+                # 4. 收藏页
+                page.locator('.r-nav').get_by_role('button', name='收藏').click()
+                expect(page.locator('#favorites-grid .r-card')).to_have_count(3)
+                checks.append('favorites cross-profile view ok')
+
+                # 5. 质量监控页 + 右侧监控检查器 + 怎么算
+                page.locator('.r-nav').get_by_role('button', name='监控').click()
+                expect(page.locator('.q-row')).to_have_count(7)
+                page.screenshot(path=str(output / '03-quality.png'))
+                page.locator('.q-row').first.click()
+                q_insp = page.locator('.cl-inspector')
+                expect(q_insp).to_be_visible()
+                q_insp.locator('.q-calc summary').click()
+                expect(q_insp).to_contain_text('综合分')
+                page.keyboard.press('Escape')
+                checks.append('quality view & formula drawer ok')
+
+                # 6. AI 主备页 + 3 张设备开关卡 + 141 域名搜索
+                page.locator('.r-nav').get_by_role('button', name='AI 主备').click()
+                expect(page.locator('.ai-device-card')).to_have_count(3)
+                page.screenshot(path=str(output / '04-ai-failover.png'))
+                # 打开分流域名弹窗并验证 141 条搜索
+                page.get_by_role('button', name='域名').click()
+                dlg = page.get_by_role('dialog')
+                expect(dlg).to_be_visible()
+                dlg.get_by_role('button', name='小火箭').click()
+                search = dlg.get_by_role('searchbox', name='搜索公司或域名')
+                search.fill('https://HATCH.MetaAIVM.com:443/api')
+                expect(dlg.locator('tbody tr')).to_have_count(1)
+                expect(dlg.locator('tbody')).to_contain_text('metaaivm.com')
+                page.screenshot(path=str(output / '05-ai-domains.png'))
+                dlg.get_by_role('button', name='关闭').click()
+                checks.append('AI failover device cards & 141 domain search ok')
+
+                # 7. 设置三标签 + 任务中心
+                page.get_by_role('button', name='设置', exact=True).click()
+                set_dlg = page.get_by_role('dialog')
+                expect(set_dlg).to_be_visible()
+                set_dlg.get_by_role('tab', name='计划').click()
+                set_dlg.get_by_role('tab', name='启动').click()
+                expect(set_dlg).to_contain_text(re.compile('登录 Windows 后|请在 Windows 安装版云鉴中设置开机启动'))
+                set_dlg.get_by_role('button', name='完成').click()
+
+                page.locator('.cl-task-pill').click()
+                task_dlg = page.get_by_role('dialog')
+                expect(task_dlg).to_contain_text('检测记录')
+                task_dlg.get_by_role('button', name='标记已读').click()
+                expect(task_dlg).to_have_count(0)
+                checks.append('settings & tasks dialogs ok')
+
+                assert not errors, f'Unexpected browser errors: {errors}'
+                browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    print('CLARITY ACCEPTANCE PASSED:')
+    for c in checks:
+        print(' -', c)
+
+
+if __name__ == '__main__':
+    main()

@@ -12,17 +12,16 @@ function revealSection({currentTarget}) {
   if (currentTarget.open) currentTarget.scrollIntoView({block:'nearest'});
 }
 
-function DeviceGuide({online=false, bundle=false}) {
+function DeviceGuide({online = false, bundle = false}) {
   return <section className="sr-guide" aria-label="小火箭使用步骤">
-    <p><strong>首次使用</strong>{bundle?'点配置 → Yunjian.conf → 使用配置。首页会多一份合并订阅。':'先添加对应订阅，再点 Yunjian.conf → 使用配置。'}</p>
-    <p><strong>全局路由</strong>首页 → 全局路由 → 配置。选「代理」会跳过 AI 分流。</p>
-    {bundle && <p><strong>节点更新</strong>设置 → 更新 → 订阅 → 打开时更新。此开关影响所有允许更新的订阅。</p>}
-    {online && <p><strong>{bundle?'规则与顺序':'立即更新'}</strong>配置 → Yunjian.conf → 更新，无需重新扫码。</p>}
+    <p><strong>使用配置</strong><span>配置 → Yunjian.conf → 使用配置</span></p>
+    <p><strong>全局路由</strong><span>首页 → 全局路由 → 配置</span></p>
+    {online && <p><strong>后续更新</strong><span>配置 → Yunjian.conf → 更新，无需重扫</span></p>}
     <details onToggle={revealSection}>
-      <summary>{online?'如何检查分流和自动更新':'如何检查分流'}</summary>
-      <p>点 Yunjian.conf 右侧的 ⓘ → 测试规则，输入 chatgpt.com。策略应为「云鉴主备」。这里只检查规则。</p>
-      {bundle && <p>NAS 订阅更新后，下次拉取会读到新节点。仅刷新首页订阅不会更新主备顺序和规则。实测小火箭将线路探测间隔设为 600 秒，以设备显示为准。</p>}
-      {online && <p>如需自动后台更新，在「设置 → 更新」中分别设置「配置」和「订阅」。配置更新主备顺序和域名，订阅更新节点地址。后台执行时间由系统安排。</p>}
+      <summary>{online ? '检查分流与后台更新' : '如何检查分流'}</summary>
+      <p>点 Yunjian.conf 右侧 ⓘ → 测试规则，输入 chatgpt.com，策略应为「云鉴主备」。</p>
+      {bundle && <p>需在「设置 → 更新 → 订阅」开启打开时更新；仅刷新订阅不更新顺位与规则。</p>}
+      {online && <p>如需后台自动更新，请在「设置 → 更新」分别开启「配置」和「订阅」自动后台更新。</p>}
     </details>
   </section>;
 }
@@ -329,25 +328,23 @@ export function Shadowrocket({autoSync, info, ids, valid, destination, unified, 
         </div> : <>
           {revoked && <p role="status">旧链接已停用。重新发布后需重新扫码。</p>}
           <div className="sr-choice">
-            <strong>导入内容</strong>
+            <strong>导入模式</strong>
             <div role="group" aria-label="导入内容" className="q-segment">
               <button type="button" aria-pressed={!bundle} onClick={()=>bundle&&update({mode:'overlay', origin:''})}>仅分流</button>
               <button type="button" aria-pressed={bundle} onClick={()=>!bundle&&update({mode:'bundle', origin:''})}>合并订阅</button>
             </div>
           </div>
-          <p>{bundle?'扫码一次，导入主备涉及的订阅节点、AI 域名和主备顺序。':'使用小火箭已有的订阅，仅导入 AI 分流和顺序，不含节点密码。'}</p>
-          <p className="q-muted">首次发布会在 NAS 创建独立下载服务，使用 {downloadPort} 端口。</p>
+          <p className="q-muted">{bundle?`一码导入节点、AI 域名与主备顺位（NAS ${downloadPort} 端口）`:`仅导入 AI 分流与顺位，不含节点密码（NAS ${downloadPort} 端口）`}</p>
           <div className="nas-fields">
             <label>NAS 地址<input {...field('host')} placeholder="内网 IPv4"/></label>
             <label>SSH 端口<input {...field('port')} inputMode="numeric"/></label>
             <label>SSH 用户<input {...field('user')}/></label>
           </div>
           <details>
-            <summary>使用已有的 HTTPS 反向代理</summary>
+            <summary>HTTPS 反向代理与安全说明</summary>
             <label>专用下载地址<input {...field('origin')} placeholder="https://你的域名"/></label>
-            <p className="q-muted">需已指向 NAS 的 {downloadPort} 端口，请关闭访问日志和缓存。</p>
+            <p className="q-muted">转发至 NAS {downloadPort} 端口，关闭缓存与访问日志。内网 HTTP 仅限可信局域网，勿暴露公网。</p>
           </details>
-          <p className="q-muted">内网 HTTP 仅限可信局域网。不要将 {downloadPort} 端口开放到公网。</p>
         </>}
         {valid ? <>
           {bundle ? <div className="sr-sources">
