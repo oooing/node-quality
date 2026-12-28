@@ -52,15 +52,23 @@ class Ping0Bridge:
                         ('node_id', 'profile_id', 'ip', 'status', 'message') if name in job}))
             return result
 
-    def recent(self, profile_id):
+    def recent(self, profile_id, favorites=()):
         with self.lock:
             result = []
             for key in self.jobs:
                 job = self._job(key)
-                if job['profile_id'] == profile_id:
+                if job['profile_id'] == profile_id or job['node_id'] in favorites:
                     result.append(dict(job_id=key, **{name: job[name] for name in
-                        ('node_id', 'ip', 'status', 'message', 'error', 'applied_to_current') if name in job}))
+                        ('node_id', 'ip', 'status', 'message', 'error', 'helper_connected', 'applied_to_current') if name in job}))
             return result
+
+    def connected(self, key, ip):
+        with self.lock:
+            job = self._job(key)
+            if job['status'] != 'waiting' or job['ip'] != ip:
+                raise PanelError('网页与当前待回填任务不匹配。')
+            job['helper_connected'] = True
+            return {'connected': True}
 
     def fail(self, key, message):
         with self.lock:

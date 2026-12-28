@@ -13,7 +13,7 @@ if (-not (Test-Path -LiteralPath 'resources/engine/mihomo.exe')) {
     throw 'Missing engine. Run: python scripts/fetch_engine.py'
 }
 New-Item -ItemType Directory -Force -Path product | Out-Null
-python -m PyInstaller --noconfirm --clean --onedir --console --name node-quality-service --distpath resources/backend-dist --workpath build/python --specpath build --paths backend --collect-all certifi backend/main.py
+python -m PyInstaller --noconfirm --clean --onedir --console --name node-quality-service --distpath resources/backend-dist --workpath build/python --specpath build --paths backend --collect-all certifi --add-data "$PSScriptRoot/backend/nas_agent.cjs;." --add-data "$PSScriptRoot/backend/shadowrocket_server.cjs;." --add-data "$PSScriptRoot/backend/shadowrocket_bundle.cjs;." backend/main.py
 if ($LASTEXITCODE -ne 0) { throw 'Python backend build failed' }
 $built = Join-Path $PSScriptRoot 'resources/backend-dist/node-quality-service'
 $target = Join-Path $PSScriptRoot 'resources/backend'

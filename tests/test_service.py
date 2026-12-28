@@ -59,12 +59,125 @@ class ServiceTests(unittest.TestCase):
 
     def tearDown(self): self.temp.cleanup()
 
+    def test_readded_clash_profile_restores_only_identical_nodes_and_draft(self):
+        svc = self.service
+        first, changed = self.subs.nodes(self.id)
+        other = next(n for n in self.subs.nodes() if n['profile_id'] != self.id)
+        for node in (first, changed):
+            svc.store.add(node, dict(self.detector.check(node), fingerprint=node['fingerprint']))
+            svc.store.set_favorite(dict(node, client='Clash'), True)
+        svc.quality.save(first, {'status': 'up'}, time.time(), 30)
+        svc.save_settings({'quality': {'profiles': [self.id], 'nodes': [first['id']]}})
+        ai = svc.ai_failover
+        ai.sources.remember([first, other, changed])
+        ai.draft.write_text(json.dumps([first['id'], other['id'], changed['id']]))
+        path = self.client / 'profiles.yaml'
+        doc = yaml.safe_load(path.read_bytes())
+        original = doc['items'].pop(0)
+        doc['current'] = 'two'
+        path.write_text(yaml.safe_dump(doc))
+        svc.scan_profiles()
+        svc.sync_ai_routes()
+        self.assertEqual(json.loads(ai.draft.read_bytes()), [other['id']])
+        self.subs.enable([])
+        doc['items'].append(dict(original, uid='readded'))
+        path.write_text(yaml.safe_dump(doc))
+        (self.client / 'profiles/one.yaml').write_text(yaml.safe_dump({
+            'proxies': [proxy(), proxy('日本 02', 'changed'), proxy('新线路')]}))
+        svc.scan_profiles()
+        new = next(p for p in self.subs.public() if p['name'] == '第一份')
+        self.assertTrue(new['enabled'])
+        nodes = self.subs.nodes(new['id'])
+        key = nodes[0]['id']
+        self.assertNotEqual(key, first['id'])
+        self.assertEqual(svc.quality.plan['profiles'], [new['id']])
+        self.assertEqual(svc.quality.plan['nodes'], [key])
+        self.assertIn(key, svc.quality.timers)
+        self.assertEqual(json.loads(ai.draft.read_bytes()), [key, other['id']])
+        self.assertFalse((self.client / 'yunjian-ai-global.yaml').exists())
+        self.assertEqual(svc.store.history(key)[0]['node_id'], key)
+        for node in nodes[1:]:
+            self.assertFalse(svc.store.history(node['id']))
+            self.assertNotIn(node['id'], svc.quality.favorites())
+        svc.scan_profiles()
+        self.assertEqual(len(svc.store.history(key)), 1)
+        self.assertIn(key, svc.quality.favorites())
+        self.assertNotIn(first['id'], svc.quality.favorites())
+
+    def test_mirror_requires_matching_path_and_strong_configuration_overlap(self):
+        from relink import matching_nodes
+        old = self.subs.items[self.id]
+        proxies = [proxy(str(i)) for i in range(5)]
+        old['nodes'] = extract_nodes({'proxies': proxies}, old, self.client)
+        new = dict(old, id='replacement', url='https://mirror.invalid/a?token=secret')
+        new['nodes'] = extract_nodes({'proxies': proxies + [proxy()]}, new, self.client)
+        self.assertEqual(len(matching_nodes(old, new)), 5)
+        self.assertFalse(matching_nodes(old, dict(new, url=new['url']+'2')))
+        self.assertFalse(matching_nodes(old, dict(new, nodes=new['nodes'][:3])))
+        self.assertFalse(matching_nodes(old, dict(new, source_root='other')))
+
+    def test_duplicate_live_subscriptions_do_not_claim_the_same_history(self):
+        path = self.client / 'profiles.yaml'
+        doc = yaml.safe_load(path.read_bytes())
+        old = doc['items'].pop(0)
+        doc['current'] = 'two'
+        doc['items'].extend([dict(old, uid='copy1'), dict(old, uid='copy2')])
+        path.write_text(yaml.safe_dump(doc))
+        self.service.scan_profiles()
+        copies = [p for p in self.subs.public() if p['name'] == '第一份']
+        self.assertEqual(len(copies), 2)
+        self.assertTrue(all(not p['enabled'] and '未合并' in p['link_note'] for p in copies))
+
     def test_discovery_current_only_enabled_no_script(self):
         rows = self.subs.public()
         self.assertEqual(len(rows), 2)
         self.assertEqual([x['id'] for x in rows if x['enabled']], [self.id])
         self.assertNotIn('secret', json.dumps(rows))
         self.assertNotIn('url', rows[0])
+
+    def test_issue_actions_follow_latest_matching_result(self):
+        a, b = self.subs.nodes(self.id)
+        def record(node, status, age=0):
+            when = datetime.now(timezone.utc) - timedelta(seconds=age)
+            self.service.store.add(node, {'status':status, 'checked_at':when.isoformat(),
+                'fingerprint':node['fingerprint'], 'ip':'203.0.113.8', 'score':10} if status=='ok' else
+                {'status':status, 'checked_at':when.isoformat(), 'fingerprint':node['fingerprint'], 'error':'连接超时'})
+        record(a, 'error', 10)
+        record(b, 'error', 12)
+        record(b, 'ok', 8)
+        seen = self.service.state(self.id)['activity']['issue_at']
+        self.service.save_settings({'issues_read_at': seen})
+        restart = Service(self.root / 'data', Path('unused.exe'), roots=[self.client], start=False)
+        self.assertEqual(restart.state(self.id)['settings']['issues_read_at'], seen)
+        record(a, 'error', 1)
+        self.assertGreater(restart.state(self.id)['activity']['issue_at'], seen)
+        self.assertEqual(restart.retry_issues(self.id, [a['id'], b['id']]), 1)
+        self.assertEqual(list(restart.queue), [a['id']])
+        self.assertEqual(restart.retry_issues(self.id, [a['id']]), 0)
+        self.assertFalse(restart.batch_queue)
+
+    def test_local_removal_survives_discovery_restart_and_leaves_clash_intact(self):
+        before = {p: p.read_bytes() for p in self.client.rglob('*') if p.is_file()}
+        self.service.enqueue(self.id)
+        self.service.refresh(self.id)
+        self.service.remove_profile(self.id)
+        self.assertFalse(self.service.queue)
+        self.assertFalse(self.service.refresh_queue)
+        self.subs.scan()
+        again = Subscriptions(self.root / 'data', roots=[self.client])
+        self.assertEqual(len(again.public()), 1)
+        self.assertEqual(again.nodes(self.id), [])
+        self.assertNotIn('url', again.items[self.id])
+        self.assertEqual(before, {p: p.read_bytes() for p in self.client.rglob('*') if p.is_file()})
+
+    def test_inflight_refresh_cannot_repopulate_removed_source(self):
+        def during_refresh(_):
+            self.service.remove_profile(self.id)
+            return {'proxies': [proxy()]}
+        with patch('subscriptions.fetch_yaml', side_effect=during_refresh):
+            self.subs.refresh(self.id)
+        self.assertNotIn('nodes', self.subs.items[self.id])
+        self.assertEqual(self.subs.nodes(self.id), [])
 
     def test_source_unchanged_after_refresh(self):
         before = {p: p.read_bytes() for p in self.client.rglob('*') if p.is_file()}
@@ -201,13 +314,31 @@ class ServiceTests(unittest.TestCase):
     def test_batch_failed_refresh_does_not_queue_stale_lines(self):
         self.service.save_settings({'paused': True})
         self.service.enqueue_batch([{'profile_id': self.id}])
-        with patch('subscriptions.fetch_yaml', side_effect=PanelError('下载超时')):
+        queued = next(row for row in self.service.state()['activity']['lists'] if row['profile_id'] == self.id)
+        self.assertTrue(queued['sync_queued'])
+        self.assertFalse(queued['syncing'])
+
+        def timeout(_):
+            active = self.service.state()['activity']
+            summary = next(row for row in active['lists'] if row['profile_id'] == self.id)
+            self.assertEqual(active['updating'], self.id)
+            self.assertTrue(summary['syncing'])
+            self.assertFalse(summary['sync_queued'])
+            raise PanelError('下载超时')
+
+        with patch('subscriptions.fetch_yaml', side_effect=timeout):
             self.service.step()
         self.assertFalse(self.service.queue)
         self.assertFalse(self.detector.calls)
         self.assertIn('列表更新失败', self.service.message)
         self.assertIsNone(self.service.updating)
         self.assertFalse(self.service.state()['activity']['batch_profiles'])
+        # Operational errors survive restart alongside the existing node history.
+        reopened = Service(self.root / 'data', Path('unused.exe'), roots=[self.client], start=False,
+                           detector=self.detector, network=FakeNetwork())
+        events = reopened.task_log()
+        self.assertEqual([e['level'] for e in events], ['error', 'info', 'info'])
+        self.assertIn('下载超时', events[0]['message'])
 
     def test_clearing_during_sync_prevents_later_enqueue(self):
         self.service.enqueue_batch([{'profile_id': self.id}])
@@ -257,12 +388,13 @@ class ServiceTests(unittest.TestCase):
 
     def test_progress_records_failures_and_survives_relaunch(self):
         self.assertEqual(self.service.state(self.id)['activity']['progress'],
-                         {'total': 2, 'completed': 0, 'remaining': 2, 'failed': 0, 'skipped': 0})
+                         {'total': 2, 'completed': 0, 'remaining': 2, 'failed': 0, 'skipped': 0, 'outcomes': {}})
         self.service.step()
         with patch.object(self.detector, 'check', return_value={
                 'status': 'error', 'checked_at': datetime.now(timezone.utc).isoformat(), 'error': 'timeout'}):
             self.service.step()
-        expected = {'total': 2, 'completed': 2, 'remaining': 0, 'failed': 1, 'skipped': 0}
+        expected = {'total': 2, 'completed': 2, 'remaining': 0, 'failed': 1, 'skipped': 0,
+                    'outcomes': {'ok': 1, 'other': 1}}
         self.assertEqual(self.service.state(self.id)['activity']['progress'], expected)
         second = Service(self.root / 'data', Path('unused.exe'), roots=[self.client], start=False,
                          detector=self.detector, network=FakeNetwork())
@@ -309,7 +441,7 @@ class ServiceTests(unittest.TestCase):
         attempts = {n['id']: {'status': 'ok', 'checked_at': old.isoformat(), 'fingerprint': n['fingerprint']} for n in nodes}
         unsupported = dict(nodes[0], id='unsupported', unsupported='unsupported protocol')
         progress = detection_progress(nodes + [unsupported], attempts, time.time(), {nodes[0]['id']}, DEFAULTS)
-        self.assertEqual(progress, {'total': 2, 'completed': 2, 'remaining': 0, 'failed': 0, 'skipped': 1})
+        self.assertEqual(progress, {'total': 2, 'completed': 2, 'outcomes': {'ok': 2}, 'remaining': 0, 'failed': 0, 'skipped': 1})
         nodes[1]['fingerprint'] = 'changed'
         self.assertEqual(detection_progress(nodes, attempts, time.time(), {nodes[0]['id']}, DEFAULTS)['completed'], 1)
 

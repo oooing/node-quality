@@ -55,10 +55,16 @@ class OfficialSelection:
         self.helper_path = Path(helper_path) if helper_path else directory / 'clash-select.exe'
         self.verify_timeout = verify_timeout
 
-    def _invoke(self, profile, group, node):
+    def reactivate(self, profile):
+        try:
+            self._invoke(profile, '', '', mode='reactivate')
+        except PanelError:
+            raise PanelError('未能在 Clash 中重新激活订阅，请检查窗口后重试。') from None
+
+    def _invoke(self, profile, group, node, mode='select'):
         if not self.helper_path.is_file():
             raise PanelError('缺少线路保存组件，请重新安装云鉴。')
-        request = {'source_root': profile['source_root'], 'group': group, 'node': node, 'mode': 'select'}
+        request = {'source_root': profile['source_root'], 'group': group, 'node': node, 'mode': mode}
         with tempfile.TemporaryDirectory(prefix='yunjian-select-') as temp:
             path = Path(temp) / 'request.json'
             path.write_text(json.dumps(request, ensure_ascii=False), encoding='utf-8')

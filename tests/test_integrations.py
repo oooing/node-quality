@@ -250,7 +250,7 @@ class IntegrationTests(unittest.TestCase):
 
     def test_websites_and_extension_cannot_switch_or_open_more_queries(self):
         for origin in ('https://ping0.cc', 'chrome-extension://' + 'a' * 32):
-            for route in ('/api/switch', '/api/ping0/open', '/api/settings'):
+            for route in ('/api/switch', '/api/ping0/open', '/api/settings', '/api/ai-shadowrocket'):
                 self.assertEqual(self.post(route, {}, {'Origin': origin}).status_code, 403)
         self.assertEqual(self.post('/api/ping0/result', {}, {'Origin': 'https://ping0.cc'}).status_code, 403)
         self.assertEqual(self.controller.calls, [])

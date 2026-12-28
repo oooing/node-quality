@@ -6,12 +6,17 @@ The application source is licensed under **GPL-3.0-only**, except where an inclu
 
 | Component | Use | License / source |
 | --- | --- | --- |
+| v2fly/domain-list-community | Selected service-specific AI hostnames | [MIT](resources/licenses/v2fly-domain-list-community-LICENSE.txt), [source](https://github.com/v2fly/domain-list-community), [scope](docs/ai-domains.md) |
 | Astryx / Neutral 0.7.11 | React UI components and theme | MIT; [frontend license inventory](resources/licenses/frontend/README.md), [source](https://github.com/meta/astryx) |
 | React / React DOM 19.3.1 | UI runtime | MIT; [license](resources/licenses/frontend/react-LICENSE.txt), [source](https://github.com/facebook/react) |
 | StyleX 0.19.1 | Astryx styling runtime | MIT; [license](resources/licenses/frontend/stylexjs-stylex-LICENSE.txt), [source](https://github.com/facebook/stylex) |
+| dnd-kit core 6.3.1, sortable 10.0.0, utilities 3.2.2, accessibility 3.1.1 | Priority sorting | MIT [license](resources/licenses/frontend/dnd-kit-LICENSE.txt), [source](https://github.com/clauderic/dnd-kit) |
+| tslib 2.9.1 | TypeScript helpers | 0BSD [license](resources/licenses/frontend/tslib-LICENSE.txt), [source](https://github.com/microsoft/tslib) |
 | Lucide React 1.18.0 | Unified UI icons | ISC; [license](resources/licenses/frontend/lucide-react-LICENSE.txt), [source](https://github.com/lucide-icons/lucide) |
+| qrcode.react 4.2.0 and Project Nayuki QR Code generator | Local Shadowrocket configuration QR codes | [ISC](resources/licenses/frontend/qrcode.react-LICENSE.txt) and [MIT](resources/licenses/frontend/qrcodegen-LICENSE.txt), [source](https://github.com/zpao/qrcode.react) |
 | Mihomo v1.19.32 | Separate engine process; unmodified upstream binary downloaded during setup | [GPL v3](resources/licenses/Mihomo-GPL-3.0.txt), [source](https://github.com/MetaCubeX/mihomo/tree/v1.19.32), [source archive](https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.32.zip) |
 | Tauri 2 / plugins | Native Windows shell | MIT or Apache-2.0; [Tauri MIT license](resources/licenses/Tauri-LICENSE-MIT.txt), [source](https://github.com/tauri-apps/tauri) |
+| tray-icon 0.24.1 | Windows notification area | [MIT](resources/licenses/tray-icon-LICENSE-MIT.txt), [source](https://github.com/tauri-apps/tray-icon) |
 | Python 3.13 | Packaged backend runtime | [Python license](resources/licenses/Python-LICENSE.txt) |
 | Requests | HTTP client | [Apache-2.0](resources/licenses/requests-LICENSE) |
 | PyYAML | Subscription parsing | [MIT](resources/licenses/PyYAML-LICENSE) |

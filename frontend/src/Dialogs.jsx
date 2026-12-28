@@ -3,12 +3,20 @@ import {Dialog} from '@astryxdesign/core/Dialog';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Switch} from '@astryxdesign/core/Switch';
 import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
-import {X, Star, RefreshCw, ArrowRight, CircleAlert, FolderOpen} from 'lucide-react';
-import {B, IB, fmt, grade} from './shared.jsx';
+import {X, Star, GitBranch, RefreshCw, ArrowRight, CircleAlert, FolderOpen} from 'lucide-react';
+import {B, IB, fmt, grade, ClaudeScore, PingFeedback, purityFromRisk, purityHint, purityTiers, pingHint, invertLimit} from './shared.jsx';
+import {useFailoverEntry} from './useFailoverEntry.js';
 import './dialogs.css';
 
 const preferred = [['HK','香港'],['TW','台湾'],['JP','日本'],['SG','新加坡'],['US','美国']];
-const detailTabs = [['history','历史记录'],['changes','IP 变化'],['risk','风险说明']];
+const settingsTabs = [['sources','线路管理'],['plan','自动计划'],['startup','启动设置']];
+const startupOptions = [
+  ['off', '不开机自启动'],
+  ['window', '开机自启动，显示主窗口'],
+  ['tray', '开机自启动，最小化到托盘'],
+];
+const detailTabs = [['history','历史记录'],['changes','IP 变化'],['risk','评分说明']];
+const defaultPurity = 70;
 const profileName = (state, id) => state?.profiles?.find(p=>p.id===id)?.name || '已移除列表';
 
 function Diagnosis({record}) {
@@ -25,12 +33,20 @@ function Diagnosis({record}) {
 export default function Dialogs({modal, setModal, state, api, refresh, notify, operate, onCheck, onPing, onLatency, onFavorite, onViewSource}) {
   const [busy,setBusy] = useState('');
   const [error,setError] = useState('');
-  const [risk,setRisk] = useState(30);
+  const [preference,setPreference] = useState('balanced');
+  const [minPurity,setMinPurity] = useState(defaultPurity);
   const [regions,setRegions] = useState([]);
-  const [enabled,setEnabled] = useState([]);
+  const [settingsTab,setSettingsTab] = useState('sources');
+  const [startupMode,setStartupMode] = useState(null);
+  const [startupDraft,setStartupDraft] = useState(null);
+  const [startupError,setStartupError] = useState('');
+  const [enabledDraft,setEnabledDraft] = useState(null);
+  const profiles = state?.profiles || [];
+  const enabled = profiles.filter(p=>enabledDraft ? enabledDraft.includes(p.id) : p.enabled).map(p=>p.id);
   const [automatic,setAutomatic] = useState(false);
   const [name,setName] = useState('');
   const [url,setUrl] = useState('');
+  const [removeId,setRemoveId] = useState(null);
   const [directory,setDirectory] = useState('');
   const [tab,setTab] = useState('history');
   const [history,setHistory] = useState([]);
@@ -51,18 +67,30 @@ export default function Dialogs({modal, setModal, state, api, refresh, notify, o
     return [...map.values()];
   },[state?.recommendations?.regions,regions]);
   const queued = Boolean(node && ((state?.activity?.queued||[]).includes(node.id) || state?.activity?.active_id===node.id));
-  const pingJob = (detailState?.jobs || state?.ping0_jobs || []).filter(j=>j.node_id===modal?.id).at(-1);
+  const pingJob = (detailState?.jobs || state?.ping0_jobs || []).filter(j=>j.node_id===modal?.id&&j.ip===node?.latest?.ip).at(-1);
 
   useEffect(()=>{
     if (!modal) return;
-    setError('');setBusy('');setDetailState(null);
-    setRisk(state?.settings?.recommendation?.max_risk ?? 30);
+    setError('');setBusy('');setDetailState(null);setRemoveId(null);
+    setPreference(state?.settings?.recommendation?.preference || 'balanced');
+    setMinPurity(invertLimit(state?.settings?.recommendation?.max_risk ?? 30));
     setRegions(state?.settings?.recommendation?.regions || []);
-    setEnabled((state?.profiles||[]).filter(p=>p.enabled).map(p=>p.id));
+    setStartupMode(null);setStartupDraft(null);setStartupError('');
+    setSettingsTab('sources');setEnabledDraft(null);
     setAutomatic(!state?.settings?.paused);
     setTab(modal.tab || 'history');
     if(modal.kind==='detail'){setHistory([]);setPingHistory([]);setHistoryError('');}
   },[modal?.kind,modal?.id]);
+
+  useEffect(()=>{
+    if(modal?.kind!=='settings' || settingsTab!=='startup' || startupMode!==null) return;
+    let active=true;
+    setStartupError('');
+    api('/api/startup',{action:'read'}).then(({mode})=>{
+      if(active){setStartupMode(mode);setStartupDraft(mode);}
+    }).catch(e=>{if(active)setStartupError(e.message);});
+    return ()=>{active=false;};
+  },[modal?.kind,settingsTab,startupMode,api]);
 
   // Detail polling also covers a favorite from a different list. It never changes the selected list.
   useEffect(()=>{
@@ -97,12 +125,38 @@ export default function Dialogs({modal, setModal, state, api, refresh, notify, o
   async function post(path,body,message) {
     await api(path,body);await refresh();if(message)notify(message);
   }
-  async function saveFilter() {
-    if(risk===''||!Number.isFinite(Number(risk))||Number(risk)<0||Number(risk)>100){setError('风险上限需在 0–100 之间');return;}
-    await task('save',async()=>{await post('/api/settings',{recommendation:{max_risk:Number(risk),regions}},'推荐条件已保存');setModal(null);});
+  async function monitor(focus) {
+    const plan = state.settings.quality;
+    const rest = ids => ids.filter(id => id !== node.id);
+    const quality = {...plan, nodes:rest(plan.nodes), exclude:rest(plan.exclude)};
+    if(focus) quality.nodes.push(node.id);
+    else quality.exclude.push(node.id);
+    await task('monitor', async()=>{
+      await post('/api/settings',{quality},focus?(plan.enabled?'已加入重点监控':'已加入重点，请到质量监控开启'):'已移出监控');
+      setModal(null);
+    });
   }
-  async function savePlan() {
+  async function saveFilter() {
+    const value = Number(minPurity);
+    if (minPurity==='' || !Number.isFinite(value) || value<0 || value>100) {
+      setError('最低纯净度需在 0–100 之间');
+      return;
+    }
+    const original = state.settings.recommendation.max_risk;
+    const maxRisk = value === invertLimit(original) ? original : invertLimit(value);
     await task('save',async()=>{
+      await post('/api/settings',{recommendation:{max_risk:maxRisk,regions,preference}},'推荐条件已保存');
+      setModal(null);
+    });
+  }
+  async function saveSettings() {
+    await task('save',async()=>{
+      if(startupChanged){
+        const {mode}=await api('/api/startup',{action:'save',mode:startupDraft});
+        setStartupMode(mode);
+        notify('启动设置已保存');
+      }
+      if(!savePlanOnClose){setModal(null);return;}
       // When pausing, stop scheduling before changing the enabled sources.
       if(!automatic){
         await api('/api/settings',{paused:true});
@@ -134,40 +188,86 @@ export default function Dialogs({modal, setModal, state, api, refresh, notify, o
   }
   const action = (key, callback) => task(key,async()=>{const result=await callback(node, key==='ping'?pingJob:undefined);if(result!==false)setRetry(x=>x+1);return result;});
   const unavailable = !node || node.missing || Boolean(node.unsupported);
+  const entry = useFailoverEntry(modal?.kind === 'menu' && !unavailable ? node.id : null, notify);
   const latest = node?.latest;
   const reason = node?.last_attempt;
   const latestPing = latest?.ping0_latest;
-  const hasScore = typeof latest?.score==='number' && Number.isFinite(latest.score);
+  const purity = purityFromRisk(latest?.score);
+  const hasScore = purity !== null;
   const changedIP = node?.rating_state==='ip_changed';
+  const pingScore = !changedIP && latestPing?.status==='ok' && latestPing.ip===latest?.ip
+    ? purityFromRisk(latestPing.score) : null;
   const connectivity = node?.latency?.connectivity || reason?.connectivity;
   const ratingNote = {review:'待复查',score_pending:'评分待更新',ip_changed:'新 IP 待评分',connection_failed:'连接未确认',unrated:'尚未检测'}[node?.rating_state];
-  const title = {filter:'推荐设置',plan:'自动计划',sources:'线路管理',changes:'IP 变化'}[modal?.kind] || node?.name || '线路详情';
+  const planOpen = modal?.kind==='settings' && settingsTab==='plan';
+  const savePlanOnClose = modal?.kind==='settings' && (planOpen || automatic!==!state?.settings?.paused ||
+    profiles.some(p=>Boolean(p.enabled)!==enabled.includes(p.id)));
+  const startupChanged = modal?.kind==='settings' && startupMode!==null && startupDraft!==startupMode;
+  const needsSave = savePlanOnClose || startupChanged;
+  const title = {filter:'推荐设置',settings:'设置',changes:'IP 变化'}[modal?.kind] || node?.name || '线路详情';
 
-  return <Dialog isOpen={!!modal} onOpenChange={open=>!open&&!busy&&setModal(null)} padding={0} width={modal?.kind==='menu'?340:modal?.kind==='sources'?620:560} className="r-dialog production-dialog" aria-labelledby="production-dialog-title">
+  return <Dialog isOpen={!!modal} onOpenChange={open=>!open&&!busy&&setModal(null)} padding={0} width={modal?.kind==='menu'?340:modal?.kind==='settings'?620:560} className="r-dialog production-dialog" aria-labelledby="production-dialog-title">
     <div className="r-dialog-head"><h2 id="production-dialog-title">{title}</h2><IB label="关闭" icon={X} isDisabled={!!busy} onClick={()=>setModal(null)}/></div>
+    {modal?.kind==='settings'&&<div className="r-tabs production-settings-tabs" role="tablist" aria-label="设置">
+      {settingsTabs.map(([id,label],index)=><button key={id} type="button" role="tab" id={`settings-tab-${id}`}
+        aria-selected={settingsTab===id} aria-controls={`settings-panel-${id}`} tabIndex={settingsTab===id?0:-1} disabled={!!busy}
+        onClick={()=>{setSettingsTab(id);setRemoveId(null);setError('')}}
+        onKeyDown={e=>{
+          const count=settingsTabs.length;
+          const next={ArrowLeft:(index+count-1)%count,ArrowRight:(index+1)%count,Home:0,End:count-1}[e.key];
+          if(next===undefined)return;
+          e.preventDefault();
+          const button=e.currentTarget.parentElement.children[next];button.focus();button.click();
+        }}>{label}</button>)}
+    </div>}
     <div className="r-dialog-body">
       {error&&<div className="production-error" role="alert"><CircleAlert size={16}/><span>{error}</span></div>}
       {modal?.kind==='filter'&&<>
-        <div className="r-setting-label"><label htmlFor="production-risk">风险上限</label><span>越低越严格</span></div>
-        <div className="production-risk-input"><input id="production-risk" aria-label="风险上限" type="number" min="0" max="100" step="1" value={risk} onChange={e=>setRisk(e.target.value)} disabled={!!busy}/><span>/ 100</span></div>
-        <div className="r-presets">{[10,30,50,100].map(n=><B key={n} variant={Number(risk)===n?'primary':'secondary'} aria-pressed={Number(risk)===n} isDisabled={!!busy} onClick={()=>setRisk(n)}>{n===100?'不限':`${n} 分`}</B>)}</div>
+        <div className="r-setting-label"><h3>优先推荐</h3></div>
+        <div className="q-segment">{[['balanced','综合优先'],['purity','纯净优先'],['stability','稳定优先']].map(([key,label])=><button key={key} aria-pressed={preference===key} disabled={!!busy} onClick={()=>setPreference(key)}>{label}</button>)}</div>
+        <p className="r-note">{preference==='purity'?'优先推荐近期确认的线路，同等条件下纯净度越高越靠前。':preference==='stability'?'优先推荐近 7 天质量高的线路。':'同时考虑纯净度和近 7 天质量。'}{preference!=='purity'&&'监控数据不足时参考纯净度。'}</p>
+        <div className="r-setting-label"><label htmlFor="production-risk">最低纯净度</label><span>分数越高越纯净，门槛越高越严格</span></div>
+        <div className="production-risk-input"><input id="production-risk" type="number" min="0" max="100" step="any" value={minPurity} onChange={e=>setMinPurity(e.target.value)} disabled={!!busy}/><span>/ 100</span></div>
+        <div className="r-presets">{[90,70,50,0].map(n=>{
+          const active = minPurity!=='' && Number(minPurity)===n;
+          return <B key={n} variant={active?'primary':'secondary'} aria-pressed={active} isDisabled={!!busy} onClick={()=>setMinPurity(n)}>{n===0?'不限':`${n} 分`}</B>;
+        })}</div>
         <div className="r-setting-label"><h3>地区</h3><B variant="ghost" isDisabled={!!busy} onClick={()=>setRegions([])}>清空选择</B></div>
         <div className="r-regions">{choices.map(r=><CheckboxInput key={r.id} label={r.name} isDisabled={!!busy} value={regions.includes(r.id)} onChange={checked=>setRegions(xs=>checked?[...xs,r.id]:xs.filter(x=>x!==r.id))}/>)}</div>
-        <p className="r-note">不选则不限地区。优先近期确认，再看低风险，同分看历史。</p>
+        <p className="r-note">不选则不限地区。最近未连通的线路不作首选。</p>
         <p className="r-note">仅影响推荐线路，不会隐藏你的收藏。</p>
       </>}
-      {modal?.kind==='plan'&&<div className="r-plan">
+      {modal?.kind==='settings'&&<div role="tabpanel" id="settings-panel-startup" aria-labelledby="settings-tab-startup" hidden={settingsTab!=='startup'}>
+        {startupError ? <p className="production-error" role="alert">{startupError}</p> :
+          startupMode===null ? <p className="r-note">正在读取启动设置…</p> :
+          <fieldset className="startup-options" disabled={!!busy}>
+            <legend>登录 Windows 后</legend>
+            {startupOptions.map(([value,label])=><label key={value}>
+              <input type="radio" name="startup" value={value} checked={startupDraft===value}
+                onChange={()=>setStartupDraft(value)}/>
+              {label}
+            </label>)}
+            {startupDraft==='tray'&&<p className="r-note">左键点击托盘图标打开云鉴，右键可退出。手动启动仍显示主窗口。</p>}
+          </fieldset>}
+      </div>}
+      {modal?.kind==='settings'&&<div role="tabpanel" id="settings-panel-plan" aria-labelledby="settings-tab-plan" hidden={settingsTab!=='plan'}><div className="r-plan">
         <div className="r-setting-label"><Switch label="自动检测" isDisabled={!!busy} value={automatic} onChange={setAutomatic}/><span>{automatic?enabled.length?`${enabled.length} 个列表`:'未选列表':'已暂停'}</span></div>
-        <p className="r-note">每天更新并检测勾选的列表，不跟随当前页面。</p>
-        <div className="r-plan-sources">{profileGroups.map(group=><section className="production-source-group" key={group}><h3>{group}</h3>{(state?.profiles||[]).filter(p=>(p.origin||'其他来源')===group).map(p=><div className="r-plan-source" key={p.id}><CheckboxInput label={p.name||'未命名列表'} isDisabled={!!busy} value={enabled.includes(p.id)} onChange={checked=>setEnabled(xs=>checked?[...xs,p.id]:xs.filter(x=>x!==p.id))}/><span>{p.node_count} 条</span></div>)}</section>)}</div>
+        <p className="r-note">云鉴运行时，勾选列表里的线路距上次检测满 24 小时后复测，新增或配置有变的线路直接排队。</p>
+        <div className="r-plan-sources">{profileGroups.map(group=><section className="production-source-group" key={group}><h3>{group}</h3>{(state?.profiles||[]).filter(p=>(p.origin||'其他来源')===group).map(p=><div className="r-plan-source" key={p.id}><CheckboxInput label={p.name||'未命名列表'} isDisabled={!!busy} value={enabled.includes(p.id)} onChange={checked=>setEnabledDraft(checked?[...enabled,p.id]:enabled.filter(id=>id!==p.id))}/><span>{p.node_count} 条</span></div>)}</section>)}</div>
         {!state?.profiles?.length&&<p className="r-note">暂无列表，请先在线路管理中添加。</p>}
         {automatic&&!enabled.length&&<div className="production-error"><CircleAlert size={16}/><span>未选列表，不会开始自动检测。</span></div>}
-        <p className="r-note">应用退出后停止；关闭开关不取消手动排队。</p>
+        {!automatic && <p className="r-note">手动排队的线路仍会检测。</p>}
         <details className="production-advanced"><summary>网页助手</summary><p>Ping0 验证后，扩展会自动带回结果。</p><B variant="secondary" icon={FolderOpen} isDisabled={!!busy} onClick={()=>task('extension',()=>post('/api/extension-folder',{}))}>打开文件</B></details>
-      </div>}
-      {modal?.kind==='sources'&&<>
+      </div></div>}
+      {modal?.kind==='settings'&&<div role="tabpanel" id="settings-panel-sources" aria-labelledby="settings-tab-sources" hidden={settingsTab!=='sources'}>
         <div className="production-source-toolbar"><B variant="secondary" icon={RefreshCw} isDisabled={!!busy} isLoading={busy==='discover'} onClick={()=>discover()}>同步列表</B><span className="r-note">读取客户端，不改原配置。</span></div>
-        {profileGroups.map(group=><section className="production-source-group" key={group}><h3>{group}</h3>{(state?.profiles||[]).filter(p=>(p.origin||'其他来源')===group).map(p=><div className="production-source-row" key={p.id}><div><strong>{p.name||'未命名列表'}</strong><span>{p.node_count} 条{p.current?' · Clash 当前列表':''}</span>{p.error&&<span className="production-source-error">{p.error}</span>}</div><span className="r-note">{p.enabled?'自动检测':'仅手动'}</span></div>)}</section>)}
+        {profileGroups.map(group=><section className="production-source-group" key={group}><h3>{group}</h3>{(state?.profiles||[]).filter(p=>(p.origin||'其他来源')===group).map(p=><div className="production-source-row" key={p.id}><div><strong>{p.name||'未命名列表'}</strong><span>{p.node_count} 条{p.current?' · Clash 当前列表':''}</span>{p.link_note&&<span>{p.link_note}</span>}{p.error&&<span className="production-source-error">{p.error}</span>}</div><span className="r-note">{p.enabled?'自动检测':'仅手动'}</span>
+            {removeId===p.id?<div><p className="r-note">保留 Clash 订阅，同时从 AI 主备移除该列表的线路。</p>
+              <B variant="ghost" isDisabled={!!busy} onClick={()=>setRemoveId(null)}>取消</B>
+              <B variant="secondary" isDisabled={!!busy} onClick={()=>task('remove',async()=>{
+                await api('/api/remove-profile',{profile_id:p.id});setRemoveId(null);await refresh();notify('已从云鉴移除');
+              })}>确认移除</B></div>:<B variant="ghost" isDisabled={!!busy} aria-label={'从云鉴移除 '+p.name} onClick={()=>setRemoveId(p.id)}>移除</B>}
+          </div>)}</section>)}
         {!state?.profiles?.length&&<p className="r-note">没有发现列表，可粘贴链接或导入文件。</p>}
         <details className="production-advanced" open={!state?.profiles?.length}><summary>添加列表</summary><form className="production-form" onSubmit={addUrl}>
           <TextInput label="列表名称" value={name} onChange={setName} placeholder="可以不填" maxLength={120} isDisabled={!!busy}/>
@@ -175,31 +275,78 @@ export default function Dialogs({modal, setModal, state, api, refresh, notify, o
           <div className="production-form-actions"><label className="production-file">导入文件<input type="file" accept=".yaml,.yml" onChange={addFile} disabled={!!busy} aria-label="导入 YAML 文件"/></label><B variant="primary" type="submit" isDisabled={!!busy||!url.trim()} isLoading={busy==='add'}>添加</B></div>
         </form></details>
         <details className="production-advanced"><summary>手动查找</summary><div className="production-form"><TextInput label="配置目录" value={directory} onChange={setDirectory} placeholder="Clash 配置文件夹路径" isDisabled={!!busy}/><B variant="secondary" isDisabled={!!busy||!directory.trim()} onClick={()=>discover(true)}>读取列表</B></div></details>
-      </>}
+      </div>}
       {modal?.kind==='changes'&&<div className="r-changes-list">{changes.map(n=><div className="r-change-row" key={n.id}><strong>{n.name}</strong><div><span>{n.ip_alert.previous_ip}</span><ArrowRight size={14}/><b>{n.ip_alert.current_ip}</b></div><B variant="ghost" isDisabled={!!busy} onClick={()=>task(n.id,()=>post('/api/ip-ack',{node_id:n.id}))}>已知晓</B></div>)}{!changes.length&&<p className="r-note">当前线路与收藏没有待查看的 IP 变化。</p>}</div>}
-      {modal?.kind==='menu'&&node&&<div className="production-menu"><B variant="ghost" icon={Star} isDisabled={!!busy} onClick={()=>task('favorite',async()=>{if(await onFavorite(node)!==false)setModal(null)})}>{node.favorite?'取消收藏':'收藏线路'}</B><B variant="ghost" isDisabled={!!busy} onClick={()=>setModal({kind:'detail',id:node.id})}>查看详情</B><B variant="ghost" isDisabled={!!busy||unavailable||queued} onClick={()=>task('latency',async()=>{if(await onLatency(node)!==false)setModal(null)})}>复测延迟</B>{onViewSource&&!node.missing&&<B variant="ghost" isDisabled={!!busy} onClick={()=>{onViewSource(node.profile_id);setModal(null)}}>查看列表</B>}</div>}
+      {modal?.kind==='menu'&&node&&<div className="production-menu"><B variant="ghost" icon={Star} isDisabled={!!busy} onClick={()=>task('favorite',async()=>{if(await onFavorite(node)!==false)setModal(null)})}>{node.favorite?'取消收藏':'收藏线路'}</B>
+        {!unavailable && <B variant="ghost" icon={GitBranch} isDisabled={!!busy || entry.isDisabled}
+          onClick={()=>task('failover',async()=>{
+            if (await entry.add()) setModal(null);
+          })}>{entry.label}</B>}
+        <B variant="ghost" isDisabled={!!busy} onClick={()=>setModal({kind:'detail',id:node.id})}>查看详情</B><B variant="ghost" isDisabled={!!busy||unavailable||queued} onClick={()=>task('latency',async()=>{if(await onLatency(node)!==false)setModal(null)})}>复测延迟</B>
+        {!unavailable&&state.settings.quality&&<>
+          {!state.settings.quality.nodes.includes(node.id)&&<B variant="ghost" isDisabled={!!busy} onClick={()=>monitor(true)}>重点监控</B>}
+          {node.quality&&<B variant="ghost" isDisabled={!!busy} onClick={()=>monitor(false)}>移出监控</B>}
+        </>}
+        {onViewSource&&!node.missing&&<B variant="ghost" isDisabled={!!busy} onClick={()=>{onViewSource(node.profile_id);setModal(null)}}>查看列表</B>}</div>}
       {modal?.kind==='detail'&&(node?<>
         <div className="r-detail-meta"><span>{node.profile_name||profileName(state,node.profile_id)}</span><span>{node.observed_ip||latest?.ip||'尚未取得 IP'}</span><IB icon={Star} label={node.favorite?'取消收藏':'收藏线路'} aria-pressed={!!node.favorite} className={`r-favorite ${node.favorite?'is-favorite':''}`} isDisabled={!!busy} onClick={()=>action('favorite',onFavorite)}/></div>
-        <div className="production-detail-score">{changedIP?<span>新 IP 尚无评分</span>:hasScore?<><span>IPPure</span><strong>{latest.score}</strong><span>/100</span><span>{grade(latest.score)?.[1]}</span></>:<span>{node.unsupported||'尚无风险评分'}</span>}{!changedIP&&latestPing?.status==='ok'&&latestPing.ip===latest?.ip&&<span className="production-ping">Ping0 <b>{latestPing.score}%</b></span>}</div>
-        {changedIP&&hasScore&&<p className="r-note">上次地址 {latest.ip} · IPPure {latest.score} /100 · {grade(latest.score)?.[1]}</p>}
+        <div className="production-detail-score">
+          {changedIP?<span>新 IP 尚无评分</span>:hasScore?
+            <><span title={purityHint}>纯净度</span><strong>{purity}</strong><span>/100</span><span>{grade(purity)?.label}</span></>:
+            <span>{node.unsupported||'尚无纯净度评分'}</span>}
+          {pingScore!==null&&<span className="production-ping" title={pingHint(latestPing.score)}>Ping0 参考分 <b>{pingScore}</b></span>}
+        </div>
+        <ClaudeScore result={reason?.claude_trust}/>
+        {changedIP&&hasScore&&<p className="r-note">上次地址 {latest.ip} · 纯净度 {purity} /100 · {grade(purity)?.label}</p>}
         {connectivity?.status==='ok'&&<p className="r-note">连接耗时 {connectivity.delay_ms} 毫秒{node.latency?.checked_at?` · ${fmt(node.latency.checked_at)}`:''}</p>}
         {ratingNote&&<p className="r-note">{ratingNote}{latest&&node.rating_state!=='current'?` · 上次评分 ${fmt(latest.checked_at)}`:''}</p>}
         <Diagnosis record={reason}/>
-        {node.latency?.status==='error'&&<div className="production-error"><CircleAlert size={16}/><span>{node.latency.error||'延迟复测未完成'}</span></div>}
-        <div className="r-detail-actions"><B variant="primary" icon={RefreshCw} isDisabled={!!busy||unavailable||queued} isLoading={busy==='check'} onClick={()=>action('check',onCheck)}>{queued?'已排队':'重新检测'}</B><B variant="secondary" isDisabled={!!busy||unavailable||!hasScore||pingJob?.status==='checking'} isLoading={busy==='ping'} onClick={()=>action('ping',onPing)}>{pingJob?.status==='waiting'?'打开验证':pingJob?.status==='checking'?'补测中':'Ping0 补测'}</B><B variant="ghost" isDisabled={!!busy||unavailable||queued} onClick={()=>action('latency',onLatency)}>复测延迟</B></div>
-        {pingJob&&<div className={`production-job ${['error','expired'].includes(pingJob.status)?'production-error':''}`} role="status">{({checking:'正在查询 Ping0…',waiting:'请在浏览器完成验证，结果会自动保存。',completed:pingJob.applied_to_current?'Ping0 结果已保存。':'IP 已变化，补测已存入之前地址的记录。'})[pingJob.status]||pingJob.error||pingJob.message}</div>}
+        {node.latency?.status==='error'&&node.latency.checked_at!==reason?.checked_at&&<Diagnosis record={node.latency}/>}
+        <div className="r-detail-actions"><B variant="primary" icon={RefreshCw} isDisabled={!!busy||unavailable||queued} isLoading={busy==='check'} onClick={()=>action('check',onCheck)}>{queued?'已排队':'重新检测'}</B><B variant="secondary" isDisabled={!!busy||unavailable||!hasScore||changedIP||pingJob?.status==='checking'} isLoading={busy==='ping'} onClick={()=>action('ping',onPing)}>{pingJob?.status==='waiting'?'打开验证':pingJob?.status==='checking'?'补测中':'Ping0 补测'}</B><B variant="ghost" isDisabled={!!busy||unavailable||queued} onClick={()=>action('latency',onLatency)}>复测延迟</B></div>
+        {pingJob?.status==='waiting'&&<PingFeedback key={pingJob.job_id} job={pingJob} onSaved={()=>setRetry(x=>x+1)}/>}
+        {pingJob&&pingJob.status!=='waiting'&&<div className={`production-job ${['error','expired'].includes(pingJob.status)?'production-error':''}`} role="status">{({checking:'正在查询 Ping0…',waiting:'请在浏览器完成验证，结果会自动保存。',completed:pingJob.applied_to_current?'Ping0 结果已保存。':'IP 已变化，补测已存入之前地址的记录。'})[pingJob.status]||pingJob.error||pingJob.message}</div>}
         <nav className="r-tabs" aria-label="线路详情">{detailTabs.map(([id,label])=><B key={id} variant={tab===id?'secondary':'ghost'} aria-pressed={tab===id} onClick={()=>setTab(id)}>{label}</B>)}</nav>
         {tab==='history'&&<>
           {historyError&&<div className="production-error" role="alert"><span>{historyError}</span><B variant="ghost" onClick={()=>setRetry(x=>x+1)}>重试</B></div>}
           {historyLoading&&!history.length&&<p className="r-note">正在读取记录…</p>}
           {!historyLoading&&!historyError&&!history.length&&<p className="r-note">暂无记录，检测后可在这里查看。</p>}
-          <div className="production-history">{history.map((r,i)=><article className="production-history-record" key={`${r.checked_at}-${i}`}><header><span>{fmt(r.checked_at)}</span>{r.status==='ok'&&<strong>{r.score} /100</strong>}</header>{r.status==='ok'?<p>{r.ip} · {grade(r.score)?.[1]}</p>:<Diagnosis record={r}/>}{r.previous_ip&&<p>IP 变化：{r.previous_ip} → {r.observed_ip||r.ip}</p>}{r.connectivity&&<p className="r-note">{r.connectivity.status==='ok'?`连接耗时 ${r.connectivity.delay_ms} 毫秒`:'本次连接测试未通过。'}</p>}</article>)}</div>
-          {pingHistory.length>0&&<section className="production-history"><h3>补测记录</h3>{pingHistory.map((r,i)=><article className="production-history-record" key={`${r.checked_at}-${i}`}><header><span>{fmt(r.checked_at)}</span><strong>{r.score}%</strong></header><p>{r.ip} · {r.label}{latest?.ip&&r.ip!==latest.ip?' · 之前地址':''}</p></article>)}</section>}
+          <div className="production-history">{history.map((r,i)=>{
+            const pastPurity = r.status==='ok' ? purityFromRisk(r.score) : null;
+            return <article className="production-history-record" key={`${r.checked_at}-${i}`}>
+              <header><span>{fmt(r.checked_at)}</span>
+                {pastPurity!==null&&<strong title={`IPPure 原始风险 ${r.score} 分`}>纯净度 {pastPurity} /100</strong>}
+              </header>
+              {r.status==='ok'?<p>{r.ip}{pastPurity!==null&&' · '+grade(pastPurity).label}</p>:<Diagnosis record={r}/>}
+              {r.claude_trust&&<ClaudeScore result={r.claude_trust}/>}
+              {r.previous_ip&&<p>IP 变化：{r.previous_ip} → {r.observed_ip||r.ip}</p>}
+              {r.connectivity&&<p className="r-note">{r.connectivity.status==='ok'?`连接耗时 ${r.connectivity.delay_ms} 毫秒`:'本次连接测试未通过。'}</p>}
+            </article>;
+          })}</div>
+          {pingHistory.length>0&&<section className="production-history"><h3>补测记录</h3>
+            {pingHistory.map((r,i)=><article className="production-history-record" key={`${r.checked_at}-${i}`}>
+              <header><span>{fmt(r.checked_at)}</span><strong title={pingHint(r.score)}>Ping0 参考分 {purityFromRisk(r.score) ?? '—'}</strong></header>
+              <p>{r.ip} · {r.label}{latest?.ip&&r.ip!==latest.ip?' · 之前地址':''}</p>
+            </article>)}
+          </section>}
         </>}
         {tab==='changes'&&<>{node.ip_alert?<div className="r-detail-change"><p>{node.ip_alert.previous_ip}<ArrowRight size={14}/><strong>{node.ip_alert.current_ip}</strong></p><p className="r-note">{fmt(node.ip_alert.checked_at)}</p><B variant="secondary" isDisabled={!!busy} onClick={()=>task('ack',async()=>{await post('/api/ip-ack',{node_id:node.id},'已确认 IP 变化');setRetry(x=>x+1)})}>已知晓</B></div>:<p className="r-note">没有待确认的变化，过往变化保留在历史中。</p>}</>}
-        {tab==='risk'&&<div className="r-risk-help"><p>IPPure 为 0–100 分，越低越好；不代表封禁概率或连接速度。</p><div className="production-tiers">{[['0–15','极度纯净'],['＞15–25','纯净'],['＞25–40','中性'],['＞40–50','轻度风险'],['＞50–70','中度风险'],['＞70–100','极度风险']].map(([range,label])=><React.Fragment key={range}><span>{range}</span><strong>{label}</strong></React.Fragment>)}</div><p>Ping0 为 0–100%，两家分开显示，推荐使用 IPPure。</p><p>补测查询上次取得的 IP；确认最新地址请重新检测。</p></div>}
+        {tab==='risk'&&<div className="r-risk-help">
+          <p><strong>各项评分均为 0–100 分，越高越好。</strong></p>
+          <p>纯净度 = 100 − IPPure 风险分。取最近一次有效结果，与网速无关。
+            {hasScore&&<strong className="purity-example">{changedIP?'上次地址':'本次换算'}　100 − {latest.score} = {purity} 分</strong>}
+          </p>
+          <div className="production-tiers">{purityTiers.map(({min,label},index)=>
+            <React.Fragment key={min}>
+              <span>{min} ≤ 纯净度 {index===0?'≤ 100':`< ${purityTiers[index-1].min}`}</span><strong>{label}</strong>
+            </React.Fragment>
+          )}</div>
+          <p>Ping0 参考分用 100 减去网页风险值的数字，不参与排名。
+            {pingScore!==null&&<strong className="purity-example">网页风险 {latestPing.score}%　100 − {latestPing.score} = {pingScore} 分</strong>}
+          </p>
+          <p>Claude 信用来自 Net.Coffee，反映访问 Claude 时的出口，不参与排名。</p>
+        </div>}
       </>:<p className="r-note">这条线路已不在当前列表，刷新后重试。</p>)}
     </div>
-    {modal?.kind!=='menu'&&<div className="r-dialog-foot">{modal?.kind==='filter'?<B variant="ghost" isDisabled={!!busy} onClick={()=>{setRisk(30);setRegions([])}}>重置</B>:<span className="r-note">{modal?.kind==='plan'?'不切换正在使用的线路':''}</span>}<B variant="primary" isDisabled={!!busy} isLoading={busy==='save'} onClick={modal?.kind==='filter'?saveFilter:modal?.kind==='plan'?savePlan:()=>setModal(null)}>{['filter','plan'].includes(modal?.kind)?'保存':'完成'}</B></div>}
+    {modal?.kind!=='menu'&&<div className="r-dialog-foot">{modal?.kind==='filter'?<B variant="ghost" isDisabled={!!busy} onClick={()=>{setMinPurity(defaultPurity);setRegions([]);setPreference('balanced')}}>重置</B>:<span className="r-note">{planOpen?'不切换正在使用的线路':''}</span>}<B variant="primary" isDisabled={!!busy} isLoading={busy==='save'} onClick={modal?.kind==='filter'?saveFilter:needsSave?saveSettings:()=>setModal(null)}>{(modal?.kind==='filter'||needsSave)?'保存':'完成'}</B></div>}
   </Dialog>;
 }

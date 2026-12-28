@@ -1,16 +1,20 @@
 """Persistent, sequential background scheduling; no API for switching user proxies."""
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime
 import json
 import os
+import sqlite3
 from pathlib import Path
 import threading
 import time
 
 from catalog import PanelError
 from clash_control import ClashControl
+from ai_failover import AIFailover
 from detector import Detector
 from network import Network
+from quality import QualityMonitor, normalize_plan
+from relink import relink
 from recommendations import rank_nodes, normalize_options, assess_node
 from store import Store
 from subscriptions import Subscriptions
@@ -19,7 +23,7 @@ from ping0_runner import Ping0Runner
 
 CHECK_HOURS = 24
 UPDATE_HOURS = 24
-DEFAULTS = {'paused': False, 'recommendation': {'max_risk': 30, 'regions': []}}
+DEFAULTS = {'paused': False, 'recommendation': {'max_risk': 30, 'regions': [], 'preference': 'balanced'}}
 
 
 def timestamp(value):
@@ -37,20 +41,44 @@ def is_due(node, attempt, now, candidate_ids, settings):
     return now - timestamp(attempt['checked_at']) >= CHECK_HOURS * 3600
 
 
-def detection_progress(nodes, attempts, now, candidate_ids, settings, pending=()):
+def check_outcome(record):
+    if record['status'] == 'ok':
+        return 'ok'
+    diagnosis = record.get('diagnosis') or {}
+    code = diagnosis.get('code')
+    connection = (record.get('connectivity') or {}).get('status')
+    if code in ('entry_dns_failed', 'dns') or (code == 'clash_dns_no_ipv4' and not connection):
+        return 'entry_dns'
+    if connection == 'ok':
+        message = str(diagnosis.get('message') or record.get('error') or '')
+        return 'score_timeout' if '超时' in message else 'score_unavailable'
+    if code in ('timeout', 'entry_tcp_timeout', 'entry_tls_timeout', 'test_sites_timeout'):
+        return 'connection_timeout'
+    if diagnosis.get('category') in ('local', 'config'):
+        return 'not_checked'
+    return 'connection_timeout' if connection == 'timeout' else 'other'
+
+
+def detection_progress(nodes, attempts, now, candidate_ids, settings, pending=(), *, include_issues=False):
     """Current subscription coverage, using the same freshness rules as the scheduler.
 
     Completed means attempted (including failures), not necessarily usable. A
     manual recheck is pending even when its previous result is still fresh.
     """
     eligible = [node for node in nodes if not node.get('unsupported')]
-    completed = [attempts[node['id']] for node in eligible
+    completed = [(node, attempts[node['id']]) for node in eligible
                  if node['id'] not in pending and not is_due(
                      node, attempts.get(node['id']), now, candidate_ids, settings)]
-    return {'total': len(eligible), 'completed': len(completed),
+    outcomes = Counter(check_outcome(row) for _, row in completed)
+    result = {'total': len(eligible), 'completed': len(completed), 'outcomes': dict(outcomes),
             'remaining': len(eligible) - len(completed),
-            'failed': sum(row['status'] != 'ok' for row in completed),
+            'failed': len(completed) - outcomes['ok'],
             'skipped': len(nodes) - len(eligible)}
+    if include_issues:
+        result['issues'] = [{'id': node['id'], 'name': node['name'], 'checked_at': row['checked_at'],
+                             'reason': (row.get('diagnosis') or {}).get('message') or row.get('error') or '检测未通过'}
+                            for node, row in completed if row['status'] != 'ok']
+    return result
 
 
 class Service:
@@ -59,16 +87,20 @@ class Service:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.settings_path = self.directory / 'settings.json'
         self.settings = json.loads(json.dumps(DEFAULTS))
+        self.settings['quality'] = normalize_plan({})
         if self.settings_path.exists():
             saved = json.loads(self.settings_path.read_text(encoding='utf-8'))
             self.settings['paused'] = saved.get('paused', False)
+            self.settings['issues_read_at'] = saved.get('issues_read_at', 0)
+            self.settings['quality'] = normalize_plan(saved.get('quality', {}))
             self.settings['recommendation'] = normalize_options(saved.get('recommendation'))
         self.subscriptions = Subscriptions(self.directory, roots)
         self.store = Store(self.directory / 'history.sqlite3')
         self.control = ClashControl(self.subscriptions)
+        self.ai_failover = AIFailover(self.directory, self.control)
         self.ping0_bridge = Ping0Bridge(self.store)
         self.ping0_runner = Ping0Runner(self.ping0_bridge, lambda url: os.startfile(url))
-        self.detector = detector or Detector(core, self.directory / 'runtime')
+        self.detector = detector or Detector(core, self.directory / 'runtime', clash_dns_for=self.control.dns_for)
         self.network = network or Network()
         self.lock = threading.RLock()
         self.queue = deque()
@@ -80,6 +112,7 @@ class Service:
         self.stop_event, self.wake = threading.Event(), threading.Event()
         self.active, self.updating = None, None
         self.active_started = None
+        self.update_started = None
         self.next_check_at = 0
         self.message = ''
         self.cooldown_until = 0
@@ -89,19 +122,74 @@ class Service:
             self.cooldown_until = schedule.get('cooldown_until', 0)
             if self.cooldown_until > time.time():
                 self.message = schedule.get('message', '')
+        self.quality = QualityMonitor(self)
         self.finished = 0
+        self.other_issue_at = 0
+        self.round_counts = {'ok': 0, 'failed': 0}
+        self.new_round = True
         self.thread = None
+        relink(self)
+        self.sync_ai_routes()
         if start:
             self.thread = threading.Thread(target=self.run, name='scheduler', daemon=True)
             self.thread.start()
 
+    def record_outcome(self, ok, *, other_task=False):
+        with self.lock:
+            if self.new_round:
+                self.other_issue_at = 0
+                self.round_counts = {'ok': 0, 'failed': 0}
+                self.new_round = False
+            self.round_counts['ok' if ok else 'failed'] += 1
+            if other_task and not ok:
+                self.other_issue_at = time.time()
+
+    def log_task(self, message, profile_id=None, level='info'):
+        if level == 'error' and self.updating:
+            self.record_outcome(False, other_task=True)
+        try:
+            self.store.add_task_event(time.time(), profile_id, level, message)
+        except sqlite3.Error:
+            # Logging is supplemental to the existing scheduler and result store.
+            pass
+
+    def task_log(self):
+        events, checks = self.store.recent_activity()
+        profiles = {p['id']: p['name'] for p in self.subscriptions.public()}
+        node_profiles = {n['id']: n['profile_id'] for n in self.subscriptions.nodes()}
+        for node_id, record in checks:
+            ok = record['status'] == 'ok'
+            diagnosis = record.get('diagnosis') or {}
+            connectivity = record.get('connectivity') or {}
+            message = '检测完成' if ok else diagnosis.get('message') or '检测失败，详情见线路记录。'
+            if ok and record.get('retried'):
+                message = '重试成功'
+            if not ok and not record.get('retried') and diagnosis.get('code') == 'connectivity_failed' and connectivity.get('status') == 'timeout':
+                message = '连通测试超时，未查询 IP 风险。'
+            elapsed = record.get('elapsed_seconds') or 0
+            events.append({'at': timestamp(record['checked_at']) + elapsed,
+                           'profile_id': node_profiles.get(node_id), 'level': 'info' if ok else 'error',
+                           'line': record.get('node_name'), 'message': message, 'elapsed': elapsed})
+        for event in events:
+            profile_id = event.pop('profile_id')
+            event['profile'] = profiles.get(profile_id, '已移除列表' if profile_id else None)
+        return sorted(events, key=lambda event: event['at'], reverse=True)[:100]
+
     def save_settings(self, changes):
         with self.lock:
             values = dict(self.settings)
+            if 'issues_read_at' in changes:
+                seen = changes['issues_read_at']
+                if type(seen) not in (int, float) or not 0 <= seen <= time.time():
+                    raise PanelError('提醒时间无效，请重新打开检测记录。')
+                values['issues_read_at'] = max(seen, values.get('issues_read_at', 0))
             if 'paused' in changes:
                 if not isinstance(changes['paused'], bool):
                     raise PanelError('暂停设置无效。')
                 values['paused'] = changes['paused']
+            if 'quality' in changes:
+                values['quality'] = normalize_plan(changes['quality'])
+                self.quality.next_probe = 0
             if 'recommendation' in changes:
                 values['recommendation'] = normalize_options(changes['recommendation'])
             tmp = self.settings_path.with_suffix('.tmp')
@@ -127,6 +215,34 @@ class Service:
                 elif not latency_only:
                     self.latency_ids.discard(node['id'])
         self.wake.set()
+
+    def retry_issues(self, profile_id, selected):
+        if not profile_id or not isinstance(selected, list) or not selected or not all(isinstance(key, str) for key in selected):
+            raise PanelError('请选择要重试的异常线路。')
+        selected = set(selected)
+        nodes = [node for node in self.subscriptions.nodes(profile_id) if node['id'] in selected]
+        with self.lock:
+            _, attempts, _ = self.store.snapshot()
+            queued = set(self.queue)
+            now = time.time()
+            count = 0
+            for node in nodes:
+                key = node['id']
+                record = attempts.get(key)
+                if (node['unsupported'] or not record or record['status'] == 'ok'
+                        or is_due(node, record, now, set(), self.settings)):
+                    continue
+                if self.active and self.active['id'] == key and self.active_kind != 'latency':
+                    continue
+                if key not in queued:
+                    self.queue.append(key)
+                elif key not in self.latency_ids:
+                    continue
+                self.latency_ids.discard(key)
+                count += 1
+        if count:
+            self.wake.set()
+        return count
 
     def favorite(self, node_id, saved):
         if not isinstance(saved, bool):
@@ -160,7 +276,10 @@ class Service:
             pending = {j['profile_id'] for j in self.batch_queue}
             if self.active_batch:
                 pending.add(self.active_batch['profile_id'])
-            self.batch_queue.extend(job for key, job in jobs.items() if key not in pending)
+            added = [job for key, job in jobs.items() if key not in pending]
+            self.batch_queue.extend(added)
+        for job in added:
+            self.log_task('批量检测已排队，轮到后先同步列表。', job['profile_id'])
         self.wake.set()
 
     def clear_queue(self):
@@ -170,41 +289,82 @@ class Service:
             self.batch_queue.clear()
             if self.active_batch:
                 self.active_batch['cancelled'] = True
+        self.log_task('已清空排队任务。')
 
     def prepare_batch(self, job):
         key = job['profile_id']
-        self.updating, self.message = key, ''
+        with self.lock:
+            self.updating, self.update_started, self.message = key, time.monotonic(), ''
+        self.log_task('开始同步列表，完成后安排批量检测。', key)
         try:
-            self.subscriptions.scan()
+            self.scan_profiles()
             profile = next((p for p in self.subscriptions.public() if p['id'] == key), None)
             if not profile:
                 self.message = '列表已移除，本次未安排检测。'
+                self.log_task(self.message, key, 'error')
                 return
             self.subscriptions.refresh(key, UPDATE_HOURS)
             profile = next((p for p in self.subscriptions.public() if p['id'] == key), None)
             if not profile or profile.get('error'):
-                self.message = '列表更新失败，本次未安排检测；已有记录已保留。'
+                reason = (profile or {}).get('error') or '列表已移除。'
+                self.message = f'列表更新失败，本次未安排检测。{reason}'
+                self.log_task(self.message, key, 'error')
                 return
             nodes = self.subscriptions.nodes(key)
             selected = [n for n in nodes if not n['unsupported'] and
                         (job['node_ids'] is None or n['id'] in job['node_ids'])]
             with self.lock:
-                if job['cancelled']:
-                    return
-                existing = set(self.queue)
-                for node in selected:
-                    if node['id'] not in existing:
-                        self.queue.append(node['id'])
-                        existing.add(node['id'])
-                    self.latency_ids.discard(node['id'])
-                if not selected:
-                    self.message = '列表已同步，没有可检测的线路。'
+                cancelled = job['cancelled']
+                if not cancelled:
+                    existing = set(self.queue)
+                    for node in selected:
+                        if node['id'] not in existing:
+                            self.queue.append(node['id'])
+                            existing.add(node['id'])
+                        self.latency_ids.discard(node['id'])
+            if cancelled:
+                self.log_task('同步完成，批量检测已取消。', key)
+            elif selected:
+                self.log_task(f'同步完成，{len(selected)} 条线路等待检测。', key)
+            else:
+                self.message = '列表已同步，没有可检测的线路。'
+                self.log_task(self.message, key)
+        except Exception:
+            self.log_task('同步异常，本次未安排检测。', key, 'error')
+            raise
         finally:
             with self.lock:
-                self.updating = self.active_batch = None
+                self.updating = self.update_started = self.active_batch = None
+
+    def scan_profiles(self, directory=None):
+        with self.control.selection_lock, self.lock, self.subscriptions.lock, self.quality.lock:
+            self.subscriptions.scan(directory)
+            relink(self)
+
+    def sync_ai_routes(self):
+        try:
+            self.ai_failover.reconcile()
+        except Exception:
+            # Source removal is already persisted. Retry on the next scan,
+            # without logging filenames, connection details or credentials.
+            self.log_task('AI 主备同步未完成，将在下次检查时重试。', level='error')
+
+    def remove_profile(self, profile_id):
+        if not isinstance(profile_id, str) or not profile_id:
+            raise PanelError('请选择要移除的列表。')
+        with self.lock:
+            removed = set(self.subscriptions.remove(profile_id))
+            self.queue = deque(key for key in self.queue if key not in removed)
+            self.latency_ids.difference_update(removed)
+            self.refresh_queue = deque(key for key in self.refresh_queue if key != profile_id)
+            self.batch_queue = deque(job for job in self.batch_queue if job['profile_id'] != profile_id)
+            if self.active_batch and self.active_batch['profile_id'] == profile_id:
+                self.active_batch['cancelled'] = True
+        self.sync_ai_routes()
+        self.wake.set()
 
     def refresh(self, profile_id):
-        self.subscriptions.scan()
+        self.scan_profiles()
         with self.lock:
             if profile_id not in {p['id'] for p in self.subscriptions.public()}:
                 raise PanelError('这个列表已在 Clash 中删除，请选择其他列表。')
@@ -235,6 +395,7 @@ class Service:
         selected = {n['id'] for n in nodes} | set(favorites)
         latest, attempts, counts = self.store.snapshot()
         histories = self.store.histories(selected)
+        quality = self.quality.cards([n for n in all_nodes if n['id'] in selected], favorites)
         public = []
         for node in all_nodes:
             if node['id'] not in selected:
@@ -253,7 +414,7 @@ class Service:
                            'last_attempt': None if changed else last, 'config_changed': changed,
                            'history_count': counts.get(node['id'], 0), 'favorite':node['id'] in favorites,
                            'latency':latencies.get(node['id']) if latencies.get(node['id'],{}).get('fingerprint') == node['fingerprint'] else None,
-                           'ip_alert':alerts.get(node['id'])})
+                           'quality':quality.get(node['id']), 'ip_alert':alerts.get(node['id'])})
             assessment = assess_node(public[-1])
             public[-1]['rating_state'] = assessment['state']
         by_id = {n['id']:n for n in public}
@@ -269,25 +430,30 @@ class Service:
             # Each summary belongs to its own source, independent of the viewed list.
             summaries = []
             queued = set(self.queue)
-            batches = {j['profile_id'] for j in self.batch_queue}
+            batch_waiting = [j['profile_id'] for j in self.batch_queue]
+            batches = list(batch_waiting)
             if self.active_batch:
-                batches.add(self.active_batch['profile_id'])
+                batches.append(self.active_batch['profile_id'])
             for profile in profiles:
                 members = [n for n in all_nodes if n['profile_id'] == profile['id']]
-                coverage = detection_progress(members, attempts, time.time(), set(), self.settings, pending)
+                coverage = detection_progress(members, attempts, time.time(), set(), self.settings, pending, include_issues=True)
                 records = [attempts[n['id']] for n in members if n['id'] in attempts
                            and attempts[n['id']].get('fingerprint') == n['fingerprint']]
                 summaries.append({'profile_id': profile['id'], 'name': profile['name'],
                                   'enabled': profile['enabled'], **coverage,
                                   'active': bool(self.active and self.active['profile_id'] == profile['id']),
                                   'queued': sum(n['id'] in queued for n in members),
-                                  'syncing': self.updating == profile['id'] or profile['id'] in batches,
+                                  'syncing': self.updating == profile['id'],
+                                  'sync_queued': profile['id'] in batch_waiting or profile['id'] in self.refresh_queue,
                                   'checked_at': max((r['checked_at'] for r in records), default=None)})
-            return {'version': '0.3.3', 'profiles': profiles, 'profile_id': profile_id, 'nodes': public,
+            return {'version': '0.3.61', 'profiles': profiles, 'profile_id': profile_id, 'nodes': public,
                     'settings': dict(self.settings), 'recommendations': recommendations,
                     'favorites':favorite_nodes,
-                    'ping0_jobs': self.ping0_bridge.recent(profile_id),
-                    'activity': {'active_id': self.active['id'] if self.active else None,
+                    'ping0_jobs': self.ping0_bridge.recent(profile_id, favorites),
+                    'activity': {'issue_at': max((timestamp(issue['checked_at']) for row in summaries for issue in row['issues']),
+                                                  default=0),
+                                 'other_issue_at': self.other_issue_at,
+                                 'active_id': self.active['id'] if self.active else None,
                                  'active_name': self.active['name'] if self.active else None,
                                  'active_kind': self.active_kind,
                                  'active_profile_id': self.active['profile_id'] if self.active else None,
@@ -296,9 +462,10 @@ class Service:
                                  'progress': progress, 'lists': summaries,
                                  'wait_seconds': max(0, self.next_check_at - time.time()),
                                  'queued': list(self.queue), 'updating': self.updating,
-                                 'batch_profiles': [j['profile_id'] for j in self.batch_queue] +
-                                     ([self.active_batch['profile_id']] if self.active_batch else []),
-                                 'stage': self.detector.progress, 'finished': self.finished,
+                                 'batch_profiles': batches,
+                                 'sync_elapsed_seconds': round(time.monotonic() - self.update_started, 1)
+                                 if self.update_started is not None else 0,
+                                 'stage': self.detector.progress, 'finished': self.finished, 'round_counts': dict(self.round_counts),
                                  'message': self.message, 'cooldown_until': self.cooldown_until,
                                  'interface': self.network.value}}
 
@@ -319,11 +486,22 @@ class Service:
             refresh = next((p['id'] for p in profiles if p['enabled'] and p['mode'] != 'file'
                             and p['next_update'] <= now), None)
         if refresh:
-            self.updating = refresh
+            with self.lock:
+                self.updating, self.update_started = refresh, time.monotonic()
+            self.log_task('开始同步列表。', refresh)
             try:
                 self.subscriptions.refresh(refresh, UPDATE_HOURS)
+                profile = next((p for p in self.subscriptions.public() if p['id'] == refresh), None)
+                if not profile or profile.get('error'):
+                    self.log_task((profile or {}).get('error') or '列表已移除。', refresh, 'error')
+                else:
+                    self.log_task(f"同步完成，列表有 {profile['node_count']} 条线路。", refresh)
+            except Exception:
+                self.log_task('列表同步异常。', refresh, 'error')
+                raise
             finally:
-                self.updating = None
+                with self.lock:
+                    self.updating = self.update_started = None
             return True
         if now < self.cooldown_until and not latency_only:
             if manual:
@@ -336,14 +514,18 @@ class Service:
         node = next((n for n in all_nodes if n['id'] == manual), None) if manual else None
         if node is None and not manual and not paused:
             _, attempts, _ = self.store.snapshot()
+            # Avoid ranking every list on every worker wake when no risk check is due.
             candidates = set()
-            for profile in profiles:
-                if profile['enabled']:
-                    candidates.update(i['id'] for i in self.state(profile['id'])['recommendations']['items'])
             due = [n for n in all_nodes if is_due(n, attempts.get(n['id']), now, candidates, self.settings)]
+            if due:
+                for profile in profiles:
+                    if profile['enabled']:
+                        candidates.update(i['id'] for i in self.state(profile['id'])['recommendations']['items'])
             due.sort(key=lambda n: (n['id'] not in candidates, timestamp(attempts.get(n['id'], {}).get('checked_at'))))
             node = due[0] if due else None
         if node is None:
+            with self.lock:
+                self.new_round = True
             return False
         with self.lock:
             self.active, self.message = node, ''
@@ -357,6 +539,7 @@ class Service:
                 self.detector.interface_index = (self.network.value or {}).get('index')
             except PanelError as error:
                 self.message, self.cooldown_until = str(error), time.time() + 60
+                self.log_task(f'{self.message} 60 秒后重试。', node['profile_id'], 'warning')
                 if manual:
                     with self.lock:
                         self.queue.appendleft(manual)
@@ -367,12 +550,20 @@ class Service:
             record['fingerprint'] = node['fingerprint']
             if latency_only:
                 self.store.add_latency(node, record)
+                self.log_task('延迟复测完成。' if record['status'] == 'ok' else '延迟复测失败，详情见线路记录。',
+                              node['profile_id'], 'info' if record['status'] == 'ok' else 'error')
             else:
                 self.store.add(node, record)
                 self.finished += 1
+            self.record_outcome(record['status'] == 'ok', other_task=latency_only)
+            try:
+                self.quality.reuse(node, record)
+            except sqlite3.Error:
+                self.quality.error = '本次监控记录未能保存。'
             if record.get('service_blocked'):
                 self.cooldown_until = time.time() + 1800
                 self.message = 'IPPure 暂时限制查询，30 分钟后自动重试。' if record.get('block_kind') == 'rate_limit' else 'IPPure 暂未允许查询，30 分钟后重试；连通结果已保存。'
+                self.log_task(self.message, node['profile_id'], 'warning')
                 self.schedule_path.write_text(json.dumps({'cooldown_until': self.cooldown_until,
                                                          'message': self.message}, ensure_ascii=False), encoding='utf-8')
         finally:
@@ -387,17 +578,28 @@ class Service:
         while not self.stop_event.is_set():
             try:
                 if time.time() >= scan_at:
-                    self.subscriptions.scan()
+                    self.scan_profiles()
+                    self.sync_ai_routes()
                     scan_at = time.time() + 60
-                worked = self.step()
+                # A single worker keeps the isolated detector and interface exclusive.
+                worked = False
+                if not self.queue and not self.batch_queue and self.quality.pending:
+                    worked = self.quality.step()
+                if not worked:
+                    worked = self.step()
+                    if not self.stop_event.is_set() and not self.queue and not self.batch_queue:
+                        worked = self.quality.step() or worked
             except Exception:
                 # Never expose URLs or credentials through exception text.
                 self.message = '本轮任务未完成，已保存的结果不受影响；稍后重试。'
+                self.log_task(self.message, level='error')
                 self.cooldown_until = time.time() + 60
                 worked = False
             # Risk requests pace themselves; preparation, failed connections and
             # latency-only checks do not need a blanket post-task sleep.
             wait = 0 if worked else 5
+            if not worked and self.quality.plan['enabled']:
+                wait = min(wait, max(0.25, self.quality.next_probe - time.time())) if self.quality.next_probe > time.time() else wait
             self.next_check_at = time.time() + wait
             self.wake.wait(wait)
             self.wake.clear()

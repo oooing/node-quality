@@ -10,6 +10,7 @@ from unittest.mock import patch, MagicMock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from detector import Detector
 from catalog import QueryBlocked, PanelError
+from clash_control import ClashDNS
 
 
 class PerformanceTests(unittest.TestCase):
@@ -54,13 +55,33 @@ class PerformanceTests(unittest.TestCase):
             self.assertEqual([c.args[0] for c in fetch.call_args_list], [111, 222])
             self.assertEqual(get.call_count, 1)
 
+    def test_clash_dns_uses_only_ipv4_answers_and_shares_no_cache_between_clients(self):
+        response = {'Status': 0, 'Answer': [
+            {'type': 5, 'TTL': 20, 'data': 'alias.example.'},
+            {'type': 1, 'TTL': 60, 'data': '198.18.1.2'},
+            {'type': 1, 'TTL': 60, 'data': '203.0.113.8'},
+        ]}
+        client = MagicMock()
+        client.request.return_value = response
+        first = ClashDNS(client, 'client-1', '198.18.0.1/16')
+        second = ClashDNS(client, 'client-2', '198.18.0.1/16')
+        d = self.detector
+        with patch.object(d, '_resolve_score_via_node') as standalone, patch('detector.time.monotonic', return_value=100):
+            self.assertEqual(d._resolve_address(111, clash_dns=first), ('203.0.113.8', False))
+            self.assertEqual(d._dns_cache['expires'], 120)
+            self.assertEqual(d._resolve_address(111, clash_dns=first), ('203.0.113.8', True))
+            self.assertEqual(d._resolve_address(111, clash_dns=second), ('203.0.113.8', False))
+            self.assertEqual(client.request.call_count, 2)
+            client.request.assert_called_with('GET', '/dns/query?name=my.ippure.com&type=A')
+            standalone.assert_not_called()
+
     def test_cached_connection_failure_refreshes_address_once(self):
         d = self.detector
         with patch.object(d, '_resolve_address', side_effect=[('203.0.113.1', True), ('203.0.113.2', False)]) as resolve, \
                 patch.object(d, '_fetch_score', side_effect=[SimpleNamespace(returncode=28), self.score()]) as fetch:
             result = d._request(123, None)
             self.assertEqual(result['destination_ipv4'], '203.0.113.2')
-            resolve.assert_called_with(123, force=True)
+            resolve.assert_called_with(123, force=True, clash_dns=None)
             self.assertEqual(fetch.call_count, 2)
 
     def test_same_refreshed_address_does_not_repeat_slow_request(self):

@@ -1,4 +1,5 @@
 """Bounded failure diagnosis using only the check's own proxy, log and adapter."""
+import json
 import os
 import socket
 import ssl
@@ -39,7 +40,7 @@ def log_cause(text):
     return next((code for code, markers in patterns if any(s in text for s in markers)), None)
 
 
-def transport_probe(config, interface, interface_index=None):
+def transport_probe(config, interface, interface_index=None, server_ip=None):
     """One TCP/TLS handshake; never authenticate or use the OS proxy/TUN route."""
     result = {'tcp': 'not_tested', 'tls': 'not_tested'}
     if os.name != 'nt':
@@ -52,8 +53,9 @@ def transport_probe(config, interface, interface_index=None):
         return dict(result, skipped='检测网卡不可用')
     try:
         # Only the first IPv4 endpoint is used; socket operations have short timeouts.
-        address = socket.getaddrinfo(config['server'], config['port'], socket.AF_INET, socket.SOCK_STREAM)[0][4]
-    except (OSError, KeyError, IndexError):
+        address = ((server_ip, int(config['port'])) if server_ip else
+                   socket.getaddrinfo(config['server'], config['port'], socket.AF_INET, socket.SOCK_STREAM)[0][4])
+    except (OSError, KeyError, IndexError, ValueError, TypeError):
         return dict(result, tcp='dns_error')
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
@@ -90,8 +92,38 @@ def transport_probe(config, interface, interface_index=None):
     return result
 
 
+def timeout_evidence(connection):
+    names = {'https://cp.cloudflare.com/generate_204': 'Cloudflare',
+             'https://www.gstatic.com/generate_204': 'Google'}
+    attempts = connection.get('attempts') or []
+    if connection.get('status') != 'timeout' or len(attempts) != 2:
+        return []
+    if any(a.get('status') != 'timeout' for a in attempts):
+        return []
+    budget = connection.get('timeout_ms')
+    limit = f'（限时 {budget / 1000:g} 秒）' if isinstance(budget, (int, float)) and budget > 0 else ''
+    return [names.get(a.get('url'), '测试站') + ' 连通测试超时' + limit for a in attempts]
+
+
+def timeout_diagnosis(evidence):
+    return dict(category='unknown', code='test_sites_timeout', message='两个测试站均超时',
+                detail='本次未取得出口 IP 或新评分。仅凭测速结果无法定位到具体服务器或网络环节。',
+                evidence=evidence, suggestion='可点重试重新检测。')
+
+
+def read_check(payload):
+    """Explain old generic failures using only the evidence in that saved check."""
+    record = json.loads(payload)
+    if not record.get('retried') and (record.get('diagnosis') or {}).get('code') == 'connectivity_failed':
+        evidence = timeout_evidence(record.get('connectivity') or {})
+        if evidence:
+            record['diagnosis'] = timeout_diagnosis(evidence)
+            record['error'] = record['diagnosis']['message']
+    return record
+
+
 class FailureDiagnostics:
-    def inspect(self, node, proxy_port, error, *, log_path, interface, interface_index=None):
+    def inspect(self, node, proxy_port, error, *, log_path, interface, interface_index=None, server_ip=None, connection=None):
         def read_log():
             try:
                 return log_path.read_text(encoding='utf-8', errors='replace')[-32768:]
@@ -110,8 +142,13 @@ class FailureDiagnostics:
                 except requests.RequestException:
                     pass
             cause = log_cause(read_log())
-        probe = transport_probe(node['config'], interface, interface_index) if cause in ('eof', 'reset', 'certificate') else {}
-        evidence = []
+        evidence = timeout_evidence(connection or {})
+        # A TCP attempt is meaningful only for transports with a TCP entry.
+        tcp_entry = (node['config'].get('type') in ('anytls', 'trojan', 'http', 'socks5')
+                     and node['config'].get('network') not in ('quic', 'kcp', 'udp'))
+        probe_timeout = bool(evidence and tcp_entry and cause in (None, 'timeout'))
+        probe = (transport_probe(node['config'], interface, interface_index, server_ip)
+                 if probe_timeout or cause in ('eof', 'reset', 'certificate') else {})
         if cause:
             evidence.append({'eof': '隔离引擎：连接提前结束（EOF）', 'reset': '隔离引擎：连接被重置',
                 'certificate': '隔离引擎：线路服务器证书校验失败', 'auth': '隔离引擎明确返回认证失败',
@@ -119,7 +156,19 @@ class FailureDiagnostics:
                 'timeout': '隔离引擎：连接超时'}[cause])
         if probe.get('tcp') == 'ok':
             evidence.append('独立 TCP 探测：服务器端口可连接')
-        if probe.get('tls') == 'closed':
+        if probe_timeout and probe.get('tcp') in ('timeout', 'refused'):
+            refused = probe['tcp'] == 'refused'
+            summary = '线路入口拒绝 TCP 连接' if refused else '连接线路入口超时'
+            evidence.append('物理网卡 TCP 探测：目标端口拒绝连接' if refused else
+                            '物理网卡 TCP 探测：3 秒内未连上目标端口')
+            result = diagnosis('line', 'entry_tcp_' + probe['tcp'], summary,
+                '本机到线路服务器端口的独立连接未建立，本次未取得出口 IP 或新评分。', evidence,
+                '本次入口未连通，线路仍可能可用。可稍后重试。')
+        elif probe_timeout and probe.get('tls') == 'timeout':
+            evidence.append('独立 TLS 探测：3 秒内未完成握手')
+            result = diagnosis('line', 'entry_tls_timeout', '线路入口 TLS 握手超时',
+                '服务器端口可连接，加密握手未完成。', evidence, '可稍后重试。')
+        elif probe.get('tls') == 'closed':
             evidence.append('独立 TLS 探测：握手未完成，连接被断开')
             result = diagnosis('line', 'tls_closed', 'TLS 握手被提前断开',
                 '服务器端口能连接，但加密握手未完成。尚未取得 IP 和评分。', evidence,
@@ -137,6 +186,10 @@ class FailureDiagnostics:
             result = diagnosis('line', cause, summary,
                 '这条线路本次未建立可用连接，尚未取得 IP 和评分。', evidence,
                 '可更新线路后重试；持续失败时联系线路提供方。')
+        elif evidence and (connection or {}).get('status') == 'timeout':
+            if probe.get('tls') == 'ok':
+                evidence.append('独立 TLS 探测：加密握手通过')
+            result = timeout_diagnosis(evidence)
         else:
             result = diagnosis('unknown', 'connectivity_failed', '连接测试未通过',
                 '两个测试网站均未连接成功，引擎没有提供更具体的原因。不能据此判断线路永久不可用。',

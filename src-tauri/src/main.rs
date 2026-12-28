@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod tray;
+
 use std::{io::{BufRead, BufReader}, os::windows::{io::AsRawHandle, process::CommandExt}, process::{Child, Command, Stdio}, sync::Mutex};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use windows_sys::Win32::{Foundation::{CloseHandle, HANDLE}, System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE}, UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};
 
-// Closing or crashing the desktop also closes its backend and any running test core.
+// Exiting or crashing the desktop also closes its backend and any running test core.
 struct OwnedProcesses { child: Mutex<Child>, job: HANDLE }
 unsafe impl Send for OwnedProcesses {}
 unsafe impl Sync for OwnedProcesses {}
@@ -31,9 +33,12 @@ fn make_job(child: &Child) -> std::io::Result<HANDLE> {
 
 fn main() {
     let result = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.unminimize(); let _ = window.set_focus(); }
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !args.iter().any(|arg| arg == "--autostart") {
+                tray::restore(app);
+            }
         }))
+        .on_window_event(tray::handle_close)
         .setup(|app| {
             let resources = app.path().resource_dir()?;
             let data = std::env::var_os("NODEQUALITY_DATA_DIR").map(std::path::PathBuf::from)
@@ -53,7 +58,18 @@ fn main() {
             let ready: serde_json::Value = serde_json::from_str(&line).map_err(|_| std::io::Error::other("检测服务启动失败，请查看 NodeQuality/startup.log"))?;
             let url = ready["url"].as_str().ok_or_else(|| std::io::Error::other("检测服务未就绪"))?.parse()?;
             app.manage(owned);
+            let tray_result = tray::install(app, data.join("close-mode.txt"));
+            let start_hidden = tray_result.is_ok()
+                && std::env::args_os().any(|arg| arg == "--autostart")
+                && std::env::args_os().any(|arg| arg == "--tray");
+            if let Err(error) = tray_result {
+                use std::io::Write;
+                if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(data.join("startup.log")) {
+                    let _ = writeln!(log, "系统托盘不可用，关闭窗口将退出云鉴。{error}");
+                }
+            }
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).title("云鉴")
+                .visible(!start_hidden).focused(!start_hidden)
                 .inner_size(1180.0, 800.0).min_inner_size(780.0, 520.0).build()?;
             Ok(())
         })

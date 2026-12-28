@@ -4,18 +4,21 @@ from collections import Counter
 import ctypes
 import http.client
 import io
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import threading
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import requests
 import yaml
 
+from ai_routes import checked_routes
 from catalog import PanelError, digest
+from diagnostics import DiagnosedError
 from subscriptions import discover
 from official_selection import OfficialSelection
 
@@ -98,6 +101,10 @@ class LocalController:
                 self.pipe = _select_pipe(configured_pipe, os.listdir(PIPE_ROOT))
             except OSError:
                 pass
+        # Use the actual controller. Verge may configure a sidecar pipe but
+        # start the service core with a separate copy of local providers.
+        self.uses_service_bundle = bool(self.pipe and re.fullmatch(
+            r'verge-mihomo-(?:production|development)-[a-f0-9]{64}', self.pipe.removeprefix(PIPE_ROOT)))
         if self.pipe:
             return
         address = config.get('external-controller')
@@ -144,6 +151,70 @@ class LocalController:
             raise PanelError('无法读取 Clash 控制接口的响应，请确认 Clash 正在运行后重试。') from None
 
 
+class ClashDNS:
+    def __init__(self, controller, key, fake_ip_range, entry_resolvers=()):
+        self.entry_resolvers = entry_resolvers
+        self.controller = controller
+        self.key = key
+        try:
+            self.fake_ip_range = ipaddress.IPv4Network(fake_ip_range, strict=False)
+        except (ValueError, TypeError):
+            self.fake_ip_range = ipaddress.IPv4Network('198.18.0.0/16')
+
+    def query_ipv4(self, host):
+        query = urlencode({'name': host, 'type': 'A'})
+        try:
+            result = self.controller.request('GET', f'/dns/query?{query}')
+        except PanelError as error:
+            raise DiagnosedError('local', 'clash_dns_request', 'Clash DNS 查询失败', str(error),
+                                 suggestion='请确认 Clash 正在运行并已开启 DNS，然后重试。') from None
+        return self.ipv4_answers(result)
+
+    def ipv4_answers(self, result):
+        answers = result.get('Answer', []) if isinstance(result, dict) and result.get('Status') == 0 else []
+        addresses, ttl = [], 300
+        for record in answers if isinstance(answers, list) else []:
+            if not isinstance(record, dict) or record.get('type') not in (1, 5):
+                continue
+            lifetime = record.get('TTL')
+            ttl = min(ttl, max(0, lifetime) if type(lifetime) is int else 0)
+            if record['type'] == 1:
+                try:
+                    address = ipaddress.IPv4Address(record.get('data'))
+                except (ValueError, TypeError):
+                    continue
+                if address not in self.fake_ip_range and str(address) not in addresses:
+                    addresses.append(str(address))
+        if not addresses:
+            raise DiagnosedError('local', 'clash_dns_no_ipv4', 'Clash DNS 未返回可用的 IPv4 地址',
+                                 '本次无法连接目标，尚未判定线路是否可用。',
+                                 suggestion='请检查 Clash 的 DNS 设置，或稍后重试。')
+        return addresses, ttl
+
+
+def entry_resolver_settings(dns):
+    """Let Mihomo itself interpret upstream transports, bootstrap DNS and domain policies."""
+    servers = dns.get('proxy-server-nameserver') or []
+    if isinstance(servers, str):
+        servers = [servers]
+    if not servers:
+        return ()
+    policies = dns.get('proxy-server-nameserver-policy') or {}
+    base = {k: dns[k] for k in ('default-nameserver', 'prefer-h3') if k in dns}
+    base.update({'enable': True, 'ipv6': False, 'enhanced-mode': 'redir-host'})
+    # Each fallback keeps the same domain policy. Split multi-address policies too,
+    # so an unreachable answer from one DNS provider cannot hide another entrance.
+    count = max([len(servers)] + [len(v) for v in policies.values() if isinstance(v, list)])
+    settings = []
+    for i in range(count):
+        config = dict(base, nameserver=[servers[i % len(servers)]])
+        if policies:
+            config['nameserver-policy'] = {k: v[i % len(v)] if isinstance(v, list) and v else v
+                                           for k, v in policies.items()}
+        settings.append(config)
+    return settings
+
+
 class ClashControl:
     """Read-only discovery; only select() can change one explicit Selector."""
     def __init__(self, subscriptions, controller_factory=LocalController, selection_runner=None):
@@ -151,6 +222,30 @@ class ClashControl:
         self.controller_factory = controller_factory
         self.selection_runner = selection_runner or OfficialSelection()
         self.selection_lock = threading.Lock()
+        self._dns_configs = {}
+
+    def dns_for(self, profile_id):
+        with self.subscriptions.lock:
+            root = self.subscriptions.items.get(profile_id, {}).get('source_root')
+        if not root:
+            return None
+        try:
+            stat = (Path(root) / 'clash-verge.yaml').stat()
+            key = (root, stat.st_mtime_ns, stat.st_size)
+            cached = self._dns_configs.get(root)
+            if cached is None or cached[0] != key:
+                config = _effective_config(root)
+                dns = config.get('dns') or {}
+                controller_config = {name: config.get(name) for name in
+                                     ('external-controller', 'external-controller-pipe', 'secret')}
+                cached = self._dns_configs[root] = (key, controller_config, dns.get('fake-ip-range'),
+                                                        entry_resolver_settings(dns))
+            _, controller_config, fake_ip_range, entry_resolvers = cached
+            return ClashDNS(self.controller_factory(controller_config), key, fake_ip_range, entry_resolvers)
+        except (PanelError, OSError, AttributeError):
+            raise DiagnosedError('local', 'clash_dns_unavailable', '无法连接此列表的 Clash DNS',
+                                 '本次无法查询域名地址。',
+                                 suggestion='请打开此列表所属的 Clash 客户端，然后重试。') from None
 
     def _snapshot(self, profile_id):
         state = {'available': False, 'profile_id': profile_id, 'current_profile': None,
@@ -215,6 +310,74 @@ class ClashControl:
 
     def status(self, profile_id):
         return self._snapshot(profile_id)[0]
+
+    def speed_safe(self, node):
+        """Read-only preflight. Never start a background download on uncertain state."""
+        if self.selection_lock.locked():
+            return False
+        with self.subscriptions.lock:
+            roots = {p['source_root'] for p in self.subscriptions.items.values() if p.get('source_root')}
+        if len(roots) != 1:
+            return False
+        try:
+            root = Path(next(iter(roots)))
+            config = _effective_config(root)
+            controller = self.controller_factory(config)
+            before = controller.request('GET', '/connections')
+            start = time.monotonic()
+            time.sleep(0.4)
+            after = controller.request('GET', '/connections')
+            elapsed = time.monotonic() - start
+            delta = sum(after[k] - before[k] for k in ('downloadTotal', 'uploadTotal'))
+            if delta < 0 or delta > 128 * 1024 * elapsed:
+                return False
+            # Include automatic groups and old connections still carrying traffic.
+            proxies = controller.request('GET', '/proxies')['proxies']
+            if not proxies:
+                return False
+            active = set()
+            for group in proxies.values():
+                if group.get('now'):
+                    active.add(group['now'])
+                elif group.get('all'):
+                    active.update(group['all'])
+            for snapshot in (before, after):
+                for connection in snapshot['connections']:
+                    active.update(connection['chains'])
+            if not active or node['name'] in active:
+                return False
+            # The provider may contain a renamed copy from another subscription.
+            # Check its published endpoint, even if that subscription has changed.
+            target = node['config']
+            provider_path = root / 'yunjian-ai-global.yaml'
+            fallback = proxies.get('云鉴主备')
+            if fallback or provider_path.exists():
+                if provider_path.is_symlink() or not fallback:
+                    return False
+                routes = checked_routes(provider_path.read_bytes())
+                if [r.proxy['name'] for r in routes] != fallback.get('all'):
+                    return False
+                for route in routes:
+                    if route.proxy['name'] not in active:
+                        continue
+                    if route.key == node['id'] or (route.proxy['server'] == target['server']
+                            and str(route.proxy['port']) == str(target['port'])):
+                        return False
+            # A connection predating a provider update may retain its old label.
+            if any(name.startswith((f"云鉴·{node['id']}·", node['name'] + '（')) for name in active):
+                return False
+            for provider in (config.get('proxy-providers') or {}).values():
+                for proxy in provider.get('payload', []):
+                    if (proxy['name'] in active and proxy['server'] == target['server']
+                            and str(proxy['port']) == str(target['port'])):
+                        return False
+            for proxy in config['proxies']:
+                if (proxy['name'] in active and proxy['server'] == target['server']
+                        and str(proxy['port']) == str(target['port'])):
+                    return False
+            return not self.selection_lock.locked()
+        except (PanelError, OSError, AttributeError, KeyError, TypeError, ValueError):
+            return False
 
     def select(self, profile_id, node_id, group_name):
         if not self.selection_lock.acquire(blocking=False):

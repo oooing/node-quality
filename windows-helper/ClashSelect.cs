@@ -140,13 +140,33 @@ class SelectOfficial {
         var rect = header.Current.BoundingRectangle;
         var all = Buttons(Root());
         var nextTop = all.Where(b => Visible(b) && b.Current.BoundingRectangle.Top >= rect.Bottom
-            && b.Current.Name.Contains(" Selector ") && Buttons(b).Any(c => c.Current.Name == "过滤节点" || c.Current.Name == "Filter nodes"))
+            && Buttons(b).Any(c => c.Current.Name == "过滤节点" || c.Current.Name == "Filter nodes"))
             .Select(b => b.Current.BoundingRectangle.Top).DefaultIfEmpty(double.MaxValue).Min();
-        return Unique(all.Where(b => Visible(b)
+        // Verge also exposes the group name in the right-hand navigator
+        // and in the Fallback header. Only its nested card has a trailing type.
+        var nested = node == "云鉴主备" && group == "AI-固定节点";
+        var matches = all.Where(b => Visible(b)
             && b.Current.BoundingRectangle.Top >= rect.Bottom - 1
             && b.Current.BoundingRectangle.Top < nextTop
             && (b.Current.Name == node || b.Current.Name.StartsWith(node + " ", StringComparison.Ordinal))
-            && Buttons(b).Count == 0), "target line in requested group");
+            && (!nested || (b.Current.Name.StartsWith(node + " ", StringComparison.Ordinal)
+                && !b.Current.Name.StartsWith(node + " Fallback ", StringComparison.Ordinal)
+                && (b.Current.Name + " ").Contains(" Fallback ")))
+            && Buttons(b).Count == 0).ToList();
+        // During filtering, virtualized controls can briefly overlap. Never
+        // choose an arbitrary match, even if their accessible names agree.
+        if (nested && matches.Count > 1) return null;
+        return Unique(matches, "target line in requested group");
+    }
+    static void Reactivate() {
+        var tab = Wait(() => Unique(Buttons(Root()).Where(b => IsSidebar(b) &&
+            (String.Concat(b.Current.Name.Where(c => !Char.IsWhiteSpace(c))) == "订阅"
+                || b.Current.Name == "Profiles")), "Profiles navigation"), "Profiles navigation");
+        Invoke(tab, "open_profiles");
+        var reload = Wait(() => Unique(Buttons(Root()).Where(b => Visible(b) &&
+            (b.Current.Name == "重新激活订阅" || b.Current.Name == "Reactivate Profiles")),
+            "reactivate profiles"), "reactivate profiles");
+        Invoke(reload, "reactivate_profiles");
     }
     static void Select() {
         var header = Header();
@@ -216,9 +236,9 @@ class SelectOfficial {
             node = (string)request["node"];
             var mode = (string)request["mode"];
 #if !LAB
-            if (mode != "select") throw new Exception("Unsupported operation");
+            if (mode != "select" && mode != "reactivate") throw new Exception("Unsupported operation");
 #endif
-            if (mode == "select" && request.ContainsKey("source_root")) {
+            if ((mode == "select" || mode == "reactivate") && request.ContainsKey("source_root")) {
                 foreground = GetForegroundWindow();
                 process.Refresh();
                 var original = process.MainWindowHandle;
@@ -243,6 +263,8 @@ class SelectOfficial {
             } else if (mode == "home") {
                 var tab = Unique(Buttons(Root()).Where(b => String.Concat(b.Current.Name.Where(c => !Char.IsWhiteSpace(c))) == "首页"), "home");
                 Invoke(tab, "home");
+            } else if (mode == "reactivate") {
+                Reactivate();
             } else if (mode == "select") {
                 Select();
             } else throw new Exception("Unknown operation");

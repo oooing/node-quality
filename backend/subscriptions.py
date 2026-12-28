@@ -44,6 +44,11 @@ def discover(roots=None, valid_roots=None):
         # A missing/partially written file must keep the last known sources.
         if not isinstance(data.get('items'), list):
             continue
+        if any(not isinstance(row, dict) or not row.get('uid') for row in data['items']):
+            continue
+        if data.get('current') and not any(row['uid'] == data['current'] for row in data['items']):
+            # A partial write during a profile switch is not a deletion.
+            continue
         if valid_roots is not None:
             valid_roots.add(root)
         for item in data.get('items', []) or []:
@@ -175,11 +180,20 @@ class Subscriptions:
         valid_roots = set()
         found = discover(roots, valid_roots)
         with self.lock:
+            found = [source for source in found if not self.items.get(source['id'], {}).get('removed_locally')]
             first = not self.items
             found_ids = {p['id'] for p in found}
             for key, item in self.items.items():
                 source_root = item.get('source_root')
                 if source_root and str(Path(source_root).resolve()) in valid_roots:
+                    if key not in found_ids and not item.get('source_missing') and item.get('url'):
+                        # Save the pre-prune order locally. A deleted source must still
+                        # disappear from both active lists during the gap.
+                        draft = self.directory / 'ai-global.json'
+                        order = json.loads(draft.read_bytes()) if draft.exists() else []
+                        item['detached'] = {'enabled': item['enabled'], 'order': order}
+                    if key in found_ids:
+                        item.pop('detached', None)
                     item['source_missing'] = key not in found_ids
                     if item['source_missing']:
                         item['current'] = False
@@ -192,12 +206,20 @@ class Subscriptions:
                     if old.get('url') != source['url']:
                         old['next_update'] = 0
                     old.update(source)
+                    if old.get('check_link') and not old['nodes']:
+                        try:
+                            old['nodes'] = extract_nodes(read_yaml(source['cache']), old, source['source_root'])
+                            old['error'] = None
+                        except PanelError as error:
+                            old['error'] = str(error)
                     for node in old.get('nodes', []):
                         node['profile_name'] = source['name']
                     old['source_missing'] = False
                     continue
                 item = dict(source, enabled=first and key == selected, nodes=[], last_update=0,
                             next_update=0, error=None)
+                if source['url'] and not first:
+                    item['check_link'] = True
                 try:
                     item['nodes'] = extract_nodes(read_yaml(source['cache']), item, source['source_root'])
                 except PanelError as error:
@@ -209,7 +231,7 @@ class Subscriptions:
     def public(self):
         with self.lock:
             return [{key: p.get(key) for key in ('id', 'name', 'current', 'enabled', 'origin', 'mode',
-                                                 'last_update', 'next_update', 'error')} |
+                                                 'last_update', 'next_update', 'error', 'link_note')} |
                     {'node_count': len(p.get('nodes', []))} for p in self.items.values() if not p.get('source_missing')]
 
     def nodes(self, profile_id=None, enabled_only=False):
@@ -218,11 +240,30 @@ class Subscriptions:
                                   if not p.get('source_missing') and (profile_id is None or p['id'] == profile_id)
                                   and (not enabled_only or p['enabled']) for n in p.get('nodes', [])])
 
+    def remove(self, key):
+        with self.lock:
+            profile = self.items.get(key)
+            if profile is None or profile.get('removed_locally'):
+                return []
+            if profile.get('source_root'):
+                # Keep only the stable client/profile ID so discovery skips it after restart.
+                self.items[key] = {'id': key, 'removed_locally': True, 'source_missing': True, 'enabled': False}
+            else:
+                del self.items[key]
+            try:
+                self.save()
+            except OSError:
+                self.items[key] = profile
+                raise
+            return [node['id'] for node in profile.get('nodes', [])]
+
     def enable(self, ids):
         if not isinstance(ids, list):
             raise PanelError('列表选择无效。')
         with self.lock:
             for key, profile in self.items.items():
+                if profile.get('removed_locally') or profile.get('source_missing'):
+                    continue
                 if key in ids and not profile['enabled']:
                     profile['next_update'] = 0
                 profile['enabled'] = key in ids
@@ -257,7 +298,8 @@ class Subscriptions:
 
     def refresh(self, key, hours=6):
         with self.lock:
-            if self.items[key].get('source_missing'):
+            original = self.items.get(key)
+            if not original or original.get('source_missing'):
                 return False
             item = copy.deepcopy(self.items[key])
         now = self.now()
@@ -270,5 +312,7 @@ class Subscriptions:
         except PanelError as error:
             changes = {'error': str(error), 'next_update': now + 900}
         with self.lock:
+            if self.items.get(key) is not original or original.get('source_missing'):
+                return False
             self.items[key].update(changes)
             self.save()

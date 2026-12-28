@@ -126,5 +126,21 @@
     "file": "styleq-LICENSE.txt",
     "origin": "frontend/node_modules/styleq/LICENSE",
     "sha256": "b00770e3c5d6a029cb104f7ac0d328c88ec684d31e8188c61ca91fcc17743cdc"
+  },
+  {
+    "package": "qrcode.react",
+    "version": "4.2.0",
+    "license": "ISC",
+    "file": "qrcode.react-LICENSE.txt",
+    "origin": "frontend/node_modules/qrcode.react/LICENSE",
+    "sha256": "908a4454d01d77cd6a0ae1eea0bafaa74a2e3befdbc4b7b714de2499a22351ce"
+  },
+  {
+    "package": "QR Code generator (Project Nayuki)",
+    "version": "bundled with qrcode.react 4.2.0",
+    "license": "MIT",
+    "file": "qrcodegen-LICENSE.txt",
+    "origin": "frontend/node_modules/qrcode.react/lib/esm/index.js",
+    "sha256": "599db1239531f756b57da2da2b5f383f48fa38dfca4af854909b0eb4f960d95e"
   }
 ]

@@ -43,14 +43,16 @@ def node_region(node):
 
 def normalize_options(options=None):
     """Validate recommendation settings and return independent numeric defaults."""
-    values = {'max_risk': LOW_RISK_THRESHOLD, 'regions': []}
+    values = {'max_risk': LOW_RISK_THRESHOLD, 'regions': [], 'preference': 'balanced'}
     if options is not None:
         if not isinstance(options, dict) or any(key not in (*values, 'fresh_hours', 'limit') for key in options):
             raise ValueError('推荐设置无效，请重新保存。')
         # Older installs saved expiry/display limits. These no longer affect selection.
         values.update({k: v for k, v in options.items() if k in values})
+    if values['preference'] not in ('balanced', 'purity', 'stability'):
+        raise ValueError('请选择有效的推荐偏好。')
     if not _score(values['max_risk']):
-        raise ValueError('风险上限需填写 0–100 之间的数值。')
+        raise ValueError('最低纯净度需填写 0–100 之间的数值。')
     if 'regions' in values:
         regions = values['regions']
         if not isinstance(regions, list) or any(not isinstance(r, str) or not re.fullmatch(r'[A-Z]{2}|UNKNOWN', r) for r in regions):
@@ -80,6 +82,39 @@ def _result(record):
     if when is None or ip is None or not _score(record.get('score')):
         return None
     return {'ip': ip, 'scores': {'ippure': record['score']}, 'time': when}
+
+
+def combined_score(purity, quality):
+    """Higher is better. Keep the same relative weights as balanced recommendations."""
+    return (2 * purity + quality) / 3
+
+
+def monitor_rating(node, latest, attempt, observed, stats, now):
+    """Use verified IPPure checks for this exact configuration, across all subscriptions."""
+    if node.get('unsupported') or not latest or latest.get('fingerprint') != node['fingerprint']:
+        return None
+    if attempt and attempt.get('fingerprint') != node['fingerprint']:
+        return None
+    result = _result(latest)
+    if not result or result['time'] > now:
+        return None
+    assessment = assess_node({'latest': latest, 'last_attempt': attempt, 'observed_ip': observed}, now)
+    if assessment['state'] in ('ip_changed', 'unrated'):
+        return None
+    risk = result['scores']['ippure']
+    purity = round(100 - risk, 3)
+    quality = (stats or {}).get('score')
+    status = ((stats or {}).get('last') or {}).get('status')
+    overall = None
+    if quality is not None and status == 'up':
+        overall = round(combined_score(purity, quality), 1)
+    # IPPure and monitoring may follow different routes. Flag a different exit
+    # without treating it as proof that the IPPure route itself has changed.
+    monitor_ip = (stats or {}).get('ip')
+    different_exit = bool(monitor_ip and monitor_ip != result['ip'])
+    return {'purity': purity, 'risk': risk, 'ip': result['ip'], 'checked_at': latest['checked_at'],
+            'different_exit': different_exit,
+            'review': different_exit or assessment['state'] != 'current', 'overall': overall}
 
 
 def _timeline(node, histories):
@@ -158,7 +193,7 @@ def _candidate(node, record, result, records, category, now):
     elif stats['ip_changes']:
         warnings.append(f"最近记录中出口 IP 变化 {stats['ip_changes']} 次")
     if stats['risk_increases']:
-        warnings.append(f"风险评分较上次升高：+{stats['risk_increases']['ippure']:g}")
+        warnings.append(f"纯净度较上次降低 {stats['risk_increases']['ippure']:g} 分")
     return {'id': node['id'], 'name': node['name'], 'ip': result['ip'],
             'source': 'IPPure', 'scores': result['scores'], 'category': category,
             'label': {'low_risk': '低风险', 'relative': '备选', 'high_risk': '风险偏高'}[category],
@@ -171,7 +206,7 @@ def _history_order(item):
     stats = item['stats']
     return (stats['recent_failures'], stats['last_ip_changed'], stats['ip_changes'],
             bool(stats['risk_increases']), -stats['consecutive_successes'],
-            -stats['observed_hours'], item['age_hours'], item['id'])
+            -stats['observed_hours'], -_time(item['checked_at']).timestamp(), item['id'])
 
 
 def rank_nodes(nodes, histories, now=None, options=None):
@@ -228,12 +263,29 @@ def rank_nodes(nodes, histories, now=None, options=None):
             counts['over_max_risk'] += 1
             continue
         candidate = _candidate(node, record, result, records, category, now)
-        candidate.update(state=assessment['state'], needs_review=assessment['needs_review'])
+        quality = node.get('quality') or {}
+        down = quality.get('status') == 'down'
+        candidate.update(state=assessment['state'], needs_review=assessment['needs_review'] or down,
+                         quality=quality.get('score') if quality.get('fresh') else None)
         candidates.append(candidate)
     counts['eligible'] = len(candidates)
-    items = sorted(candidates, key=lambda item: (item['needs_review'], item['scores']['ippure'], *_history_order(item)))
+
+    def order(item):
+        risk = item['scores']['ippure']
+        quality = item['quality']
+        if options['preference'] == 'stability':
+            priority = (quality is None, -(quality or 0), risk)
+        elif options['preference'] == 'balanced':
+            # Neutral prior until a route has enough recent observations.
+            priority = (-combined_score(100 - risk, quality if quality is not None else 80), risk)
+        else:
+            priority = (risk,)
+        return (item['needs_review'], *priority, *_history_order(item))
+
+    items = sorted(candidates, key=order)
     status = 'ready' if items else 'none'
-    message = f"找到 {len(candidates)} 条风险 ≤ {options['max_risk']:g} 的线路。"
+    min_purity = 100 - options['max_risk']
+    message = f"找到 {len(candidates)} 条纯净度 ≥ {min_purity:g} 的线路。"
     if not items:
         selected = options.get('regions', [])
         scope = '、'.join(REGION_NAMES.get(code, '未识别' if code == 'UNKNOWN' else code) for code in selected) if len(selected) <= 3 else '所选地区'
@@ -243,7 +295,8 @@ def rank_nodes(nodes, histories, now=None, options=None):
         else:
             reasons = []
             if counts['over_max_risk']:
-                reasons.append(f"{counts['over_max_risk']} 个 IPPure 风险超过 {options['max_risk']:g}（最低 {min(valid_scores):g}）")
+                best_purity = round(100 - min(valid_scores), 3)
+                reasons.append(f"{counts['over_max_risk']} 条纯净度低于 {min_purity:g} 分（最高 {best_purity:g} 分）")
             for key, label in [('failed', '连接未确认'), ('incomplete', '尚无可用评分'),
                                ('unsupported', '暂不支持检测')]:
                 if counts[key]:

@@ -33,6 +33,16 @@ def failure(connection='ok', observed=None):
 
 
 class ReviewPolicyTests(unittest.TestCase):
+    def test_equal_scores_do_not_swap_as_rounded_ages_change(self):
+        checked = NOW.replace(microsecond=0)
+        older = dict(success(), checked_at=checked.isoformat())
+        newer = dict(success(), checked_at=(checked + timedelta(seconds=2)).isoformat())
+        nodes = [node('a', older), node('b', newer)]
+        for seconds in (3600, 3602, 3604, 3610):
+            with self.subTest(seconds=seconds):
+                result = rank_nodes(nodes, {}, now=checked + timedelta(seconds=seconds))
+                self.assertEqual([item['id'] for item in result['items']], ['b', 'a'])
+
     def test_old_result_remains_visible_without_fresh_recommendation(self):
         result = rank_nodes([node(record=success(1000))], {}, now=NOW)
         self.assertEqual(len(result['items']), 1)
@@ -85,7 +95,9 @@ class ReviewPolicyTests(unittest.TestCase):
             path = Path(tmp)
             (path/'settings.json').write_text(json.dumps(old), encoding='utf-8')
             service = Service(path, Path('unused.exe'), roots=[], start=False)
-            expected = {'paused': True, 'recommendation': {'max_risk': 20, 'regions': ['US']}}
+            from quality import DEFAULT_PLAN
+            expected = {'paused': True, 'issues_read_at': 0, 'quality': DEFAULT_PLAN,
+                        'recommendation': {'max_risk': 20, 'regions': ['US'], 'preference': 'balanced'}}
             self.assertEqual(service.settings, expected)
             service.save_settings({'recommendation': {'max_risk': 20, 'regions': ['US']}})
             self.assertEqual(json.loads((path/'settings.json').read_text()), expected)

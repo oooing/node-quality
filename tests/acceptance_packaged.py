@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -18,9 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
-    output = ROOT / 'test-results' / 'packaged-033'
+    installed = '--installed' in sys.argv
+    output = ROOT / 'test-results' / ('installed-0361' if installed else 'packaged-0361')
     output.mkdir(parents=True, exist_ok=True)
-    executable = ROOT / 'src-tauri/target/release/node-quality.exe'
+    executable = (Path(os.environ['LOCALAPPDATA']) / 'Programs/NodeQuality/node-quality.exe'
+                  if installed else ROOT / 'src-tauri/target/release/node-quality.exe')
     assert executable.is_file(), 'Build the desktop first'
     with tempfile.TemporaryDirectory(prefix='runtime-', dir=output) as temporary:
         runtime = Path(temporary)
@@ -64,22 +67,80 @@ def main():
                 assert page.title() == '云鉴'
                 state = page.evaluate("""async () => (await fetch('/api/state', {
                     headers: {'X-App-Token':sessionStorage.getItem('app-token')}})).json()""")
-                assert state['version'] == '0.3.3'
+                assert state['version'] == '0.3.61'
+                version = page.locator('.production-source-manage .app-version')
+                expect(version).to_have_text('v'+state['version'])
+                expect(version).to_be_in_viewport()
+                assert version.evaluate('e=>e.getBoundingClientRect().left >= e.previousElementSibling.getBoundingClientRect().right')
                 assert state['profiles'] == [] and state['favorites'] == []
                 assert state['settings']['paused'] is True
                 assert not state['activity']['active_id']
-                page.get_by_role('button', name='线路管理', exact=True).click()
+                quick = page.get_by_role('button', name='小火箭配置', exact=True)
+                expect(quick).to_be_in_viewport()
+                quick.click()
+                dialog = page.get_by_role('dialog', name='小火箭配置', exact=True)
+                expect(dialog).to_contain_text('尚未发布小火箭配置')
+                expect(dialog.get_by_text('复制配置链接')).to_have_count(0)
+                page.keyboard.press('Escape')
+                expect(dialog).not_to_be_visible()
+                page.get_by_role('button', name='设置', exact=True).click()
                 expect(page.get_by_role('dialog')).to_be_visible()
                 expect(page.get_by_role('textbox', name='列表名称', exact=True)).to_be_visible()
+                startup_tab = page.get_by_role('tab', name='启动设置')
+                expect(startup_tab).to_be_in_viewport()
+                startup_tab.click()
+                expect(startup_tab).to_have_attribute('aria-selected', 'true')
+                expect(page.locator('#settings-panel-startup .startup-options, #settings-panel-startup [role=alert]')).to_be_visible()
+                # A registry entry for the installed executable can differ from this temporary shell.
+                if installed or page.locator('.startup-options').count():
+                    expect(page.get_by_role('radio', name='开机自启动，最小化到托盘')).to_be_in_viewport()
+                    expect(page.locator('.startup-options input:checked')).to_have_count(1)
+                    page.get_by_role('dialog').screenshot(path=str(output / 'startup.png'))
+                else:
+                    expect(page.get_by_role('alert')).to_contain_text('Windows 已有同名启动项')
                 page.keyboard.press('Escape')
                 expect(page.get_by_role('dialog')).not_to_be_visible()
                 page.screenshot(path=str(output / 'windows-shell.png'))
+                page.get_by_role('button', name='质量监控', exact=True).click()
+                expect(page.get_by_role('button', name='开始监控')).to_be_disabled()
+                page.get_by_role('button', name='监控设置').click()
+                expect(page.get_by_role('spinbutton', name='重点线路')).to_have_value('5')
+                page.keyboard.press('Escape')
+                assert not (runtime / 'data' / 'close-mode.txt').exists()
+                assert '系统托盘不可用' not in (runtime / 'data' / 'startup.log').read_text(encoding='utf-8')
+                page.get_by_role('button', name='AI 主备', exact=True).click()
+                page.get_by_role('combobox', name='同步目标').select_option('ios')
+                page.get_by_role('button', name='小火箭设置', exact=True).click()
+                expect(page.get_by_text('请先在主备清单中保留至少两条有效线路。')).to_be_visible()
+                merge = page.get_by_role('button', name='合并订阅', exact=True)
+                expect(merge).to_be_in_viewport()
+                merge.click()
+                expect(merge).to_have_attribute('aria-pressed', 'true')
+                expect(page.get_by_role('button', name='发布合并订阅', exact=True)).to_have_count(0)
+                page.get_by_role('dialog').screenshot(path=str(output / 'shadowrocket.png'))
+                page.keyboard.press('Escape')
+                page.get_by_role('button', name='分流域名', exact=True).click()
+                expect(page.get_by_role('table').get_by_text('muse.ai', exact=True)).to_be_visible()
+                search = page.get_by_role('searchbox', name='搜索公司或域名')
+                search.fill('https://hatch.metaaivm.com/')
+                expect(page.get_by_role('table').locator('tbody tr')).to_have_count(1)
+                expect(page.get_by_role('table')).to_contain_text('metaaivm.com')
+                page.get_by_role('dialog').screenshot(path=str(output / 'muse-rule.png'))
+                search.fill('')
+                page.keyboard.press('Escape')
+                page.get_by_role('combobox', name='同步目标').select_option('nas')
+                page.get_by_role('button', name='查看 NAS', exact=True).click()
+                expect(page.get_by_label('NAS 地址')).to_be_visible()
+                expect(page.get_by_role('button', name='连接并预览')).to_be_disabled()
+                page.keyboard.press('Escape')
                 assert not errors, errors
                 (output / 'result.json').write_text(json.dumps({
                     'version': state['version'], 'desktop_shell': True,
+                    'installed_shell': installed, 'startup_tab': True,
                     'packaged_backend': True, 'packaged_ui': True,
                     'empty_isolated_data': True, 'paused': True,
-                    'dialog_keyboard': True, 'page_errors': errors,
+                    'dialog_keyboard': True, 'shadowrocket_settings': True,
+                    'shadowrocket_bundle': True, 'shadowrocket_shortcut': True, 'page_errors': errors,
                     'live_clash_operations': 0}, ensure_ascii=False, indent=2), encoding='utf-8')
                 browser.close()
             print('PASS: Windows shell, packaged backend/UI, empty isolated data, dialog + Escape.')

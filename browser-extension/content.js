@@ -4,6 +4,9 @@
   if (window.top !== window) return;
   const task = ClashPanelPing0.readTask(location.href);
   if (!task) return;
+  if (task.port) {
+    void chrome.runtime.sendMessage({type:'PING0_CONNECTED', job_id:task.job_id, ip:task.ip}).catch(() => {});
+  }
 
   const bar = document.createElement('div');
   bar.id = 'clash-ip-panel-ping0-result';

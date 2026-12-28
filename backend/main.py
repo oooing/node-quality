@@ -14,6 +14,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from catalog import PanelError
 from service import Service
+import ai_nas
+import shadowrocket
+import startup
 
 
 def handler(service, token, ui):
@@ -47,7 +50,7 @@ def handler(service, token, ui):
                     hmac.compare_digest(self.headers.get('X-App-Token', ''), token))
 
         def extension_result(self):
-            return (self.path == '/api/ping0/result'
+            return (self.path in ('/api/ping0/result', '/api/ping0/connected')
                     and self.headers.get('Host') == f'127.0.0.1:{self.server.server_port}'
                     and re.fullmatch(r'chrome-extension://[a-p]{32}', self.headers.get('Origin', '')))
 
@@ -79,6 +82,15 @@ def handler(service, token, ui):
             query = parse_qs(route.query)
             if route.path == '/api/state':
                 self.send(service.state(query.get('profile', [None])[0]))
+            elif route.path == '/api/quality':
+                try:
+                    days = int(query.get('days', ['7'])[0])
+                    self.send(service.quality.overview(days, query.get('node', [None])[0],
+                                                       include_all=query.get('all') == ['1']))
+                except (ValueError, PanelError):
+                    self.send({'error': '监控时间范围无效。'}, 400)
+            elif route.path == '/api/task-log':
+                self.send(service.task_log())
             elif route.path == '/api/history':
                 self.send(service.store.history(query.get('node', [''])[0]))
             elif route.path == '/api/ping0/history':
@@ -99,12 +111,37 @@ def handler(service, token, ui):
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise PanelError('请求格式不正确。')
+                if self.path == '/api/startup':
+                    if data.get('action') == 'read':
+                        mode = startup.preference()
+                    elif data.get('action') == 'save' and isinstance(data.get('mode'), str):
+                        mode = startup.preference(data['mode'])
+                    else:
+                        raise PanelError('启动设置请求无效。')
+                    self.send({'mode': mode})
+                    return
+                if self.path == '/api/ai-nas':
+                    self.send(ai_nas.handle(service.ai_failover, data))
+                    return
+                if self.path == '/api/ai-shadowrocket':
+                    self.send(shadowrocket.handle(service.ai_failover, data))
+                    return
+                if self.path == '/api/ai-failover':
+                    if data.get('action') in ('nas-plan', 'mobile-plan'):
+                        raise PanelError('请使用对应的设备设置。')
+                    self.send(service.ai_failover.run(data))
+                    return
                 if self.path == '/api/settings':
                     service.save_settings(data)
+                elif self.path == '/api/quality/check':
+                    service.quality.enqueue(data.get('node_id'), data.get('speed', False))
                 elif self.path == '/api/check':
                     service.enqueue(data.get('profile_id'), data.get('node_id'))
                 elif self.path == '/api/check-batch':
                     service.enqueue_batch(data.get('groups'))
+                elif self.path == '/api/retry-issues':
+                    self.send({'queued': service.retry_issues(data.get('profile_id'), data.get('node_ids'))})
+                    return
                 elif self.path == '/api/latency':
                     if not data.get('node_id'):
                         raise PanelError('请选择要复测的线路。')
@@ -113,13 +150,16 @@ def handler(service, token, ui):
                     service.favorite(data['node_id'], data['saved'])
                 elif self.path == '/api/ip-ack':
                     service.store.acknowledge_ip(data['node_id'])
+                elif self.path == '/api/remove-profile':
+                    service.remove_profile(data.get('profile_id'))
                 elif self.path == '/api/refresh':
                     service.refresh(data['profile_id'])
                 elif self.path == '/api/enable':
                     service.subscriptions.enable(data['ids'])
                 elif self.path == '/api/discover':
                     before = {p['id'] for p in service.subscriptions.public()}
-                    service.subscriptions.scan(data.get('directory'))
+                    service.scan_profiles(data.get('directory'))
+                    service.sync_ai_routes()
                     after = {p['id'] for p in service.subscriptions.public()}
                     self.send({'count': len(after), 'removed': len(before - after)})
                     return
@@ -137,6 +177,12 @@ def handler(service, token, ui):
                 elif self.path == '/api/ping0/reopen':
                     service.ping0_runner.callback_port = self.server.server_port
                     self.send(service.ping0_runner.open_browser(data.get('job_id')))
+                    return
+                elif self.path == '/api/ping0/connected':
+                    self.send(service.ping0_bridge.connected(data.get('job_id'), data.get('ip')))
+                    return
+                elif self.path == '/api/ping0/manual':
+                    self.send(service.ping0_bridge.receive(dict(data, label='手动录入'), source='manual_entry'))
                     return
                 elif self.path == '/api/ping0/result':
                     self.send(service.ping0_bridge.receive(data))
@@ -170,7 +216,7 @@ def main():
     args = parser.parse_args()
     service = Service(args.data_dir, args.core, start=False)
     if args.paused:
-        service.save_settings({'paused': True})
+        service.save_settings({'paused': True, 'quality': dict(service.quality.plan, enabled=False)})
     token = secrets.token_urlsafe(32)
     server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(service, token, args.ui))
     server.daemon_threads = True

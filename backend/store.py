@@ -6,7 +6,10 @@ from datetime import datetime
 from pathlib import Path
 from contextlib import contextmanager
 
+from diagnostics import read_check
+
 KEEP = 10
+ACTIVITY_LIMIT = 200
 
 
 class Store:
@@ -39,6 +42,13 @@ class Store:
                 CREATE INDEX IF NOT EXISTS ping0_checks_node ON ping0_checks(node_id, checked_at DESC);
                 CREATE TABLE IF NOT EXISTS favorites (node_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS latency (node_id TEXT PRIMARY KEY, checked_at TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS task_events (
+                    id INTEGER PRIMARY KEY,
+                    logged_at REAL NOT NULL,
+                    profile_id TEXT,
+                    level TEXT NOT NULL,
+                    message TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS ip_watch (
                     node_id TEXT PRIMARY KEY, ip TEXT NOT NULL, checked_at TEXT NOT NULL,
                     old_ip TEXT, changed_at TEXT, acknowledged INTEGER NOT NULL DEFAULT 1
@@ -53,6 +63,24 @@ class Store:
                 yield db
         finally:
             db.close()
+
+    def add_task_event(self, logged_at, profile_id, level, message):
+        with self.connect() as db:
+            db.execute('INSERT INTO task_events(logged_at,profile_id,level,message) VALUES(?,?,?,?)',
+                       (logged_at, profile_id, level, message))
+            db.execute('DELETE FROM task_events WHERE id <= (SELECT MAX(id) FROM task_events) - ?',
+                       (ACTIVITY_LIMIT,))
+
+    def recent_activity(self):
+        with self.connect() as db:
+            events = [{'at': at, 'profile_id': profile, 'level': level, 'message': message}
+                      for at, profile, level, message in db.execute('''
+                          SELECT logged_at,profile_id,level,message FROM task_events ORDER BY id DESC LIMIT ?
+                      ''', (ACTIVITY_LIMIT,))]
+            checks = [(node_id, read_check(payload)) for node_id, payload in db.execute('''
+                SELECT node_id,payload FROM checks ORDER BY id DESC LIMIT ?
+            ''', (ACTIVITY_LIMIT,))]
+            return events, checks
 
     def add(self, node, record):
         record = dict(record, node_id=node['id'], node_name=node['name'],
@@ -125,8 +153,8 @@ class Store:
 
     def extras(self):
         with self.connect() as db:
-            favorites = {key:json.loads(value) for key,value in db.execute('SELECT * FROM favorites')}
-            latency = {key:json.loads(value) for key,_,value in db.execute('SELECT * FROM latency')}
+            favorites = {key:json.loads(value) for key,value in db.execute('SELECT node_id,payload FROM favorites ORDER BY rowid ASC')}
+            latency = {key:read_check(value) for key,_,value in db.execute('SELECT * FROM latency')}
             alerts = {key:{'previous_ip':old,'current_ip':ip,'checked_at':at}
                       for key,ip,old,at in db.execute('SELECT node_id,ip,old_ip,changed_at FROM ip_watch WHERE acknowledged=0')}
         return favorites,latency,alerts
@@ -188,7 +216,7 @@ class Store:
         with self.connect() as db:
             rows = db.execute('SELECT payload FROM checks WHERE node_id=? ORDER BY checked_at DESC,id DESC LIMIT ?',
                               (key, KEEP)).fetchall()
-        return [json.loads(row[0]) for row in rows]
+        return [read_check(row[0]) for row in rows]
 
     def snapshot(self):
         with self.connect() as db:
@@ -198,7 +226,7 @@ class Store:
             for key, payload in db.execute('SELECT node_id,payload FROM checks ORDER BY checked_at DESC,id DESC'):
                 counts[key] = counts.get(key, 0) + 1
                 if key not in attempts:
-                    attempts[key] = json.loads(payload)
+                    attempts[key] = read_check(payload)
         return latest, attempts, counts
 
     def histories(self, keys):
