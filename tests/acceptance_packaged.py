@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     installed = '--installed' in sys.argv
-    output = ROOT / 'test-results' / ('installed-0361' if installed else 'packaged-0361')
+    output = ROOT / 'test-results' / ('installed-0367' if installed else 'packaged-0367')
     output.mkdir(parents=True, exist_ok=True)
     executable = (Path(os.environ['LOCALAPPDATA']) / 'Programs/NodeQuality/node-quality.exe'
                   if installed else ROOT / 'src-tauri/target/release/node-quality.exe')
@@ -67,7 +67,7 @@ def main():
                 assert page.title() == '云鉴'
                 state = page.evaluate("""async () => (await fetch('/api/state', {
                     headers: {'X-App-Token':sessionStorage.getItem('app-token')}})).json()""")
-                assert state['version'] == '0.3.61'
+                assert state['version'] == '0.3.67'
                 version = page.locator('.production-source-manage .app-version')
                 expect(version).to_have_text('v'+state['version'])
                 expect(version).to_be_in_viewport()
@@ -103,12 +103,21 @@ def main():
                 page.screenshot(path=str(output / 'windows-shell.png'))
                 page.get_by_role('button', name='质量监控', exact=True).click()
                 expect(page.get_by_role('button', name='开始监控')).to_be_disabled()
+                page.get_by_role('tab', name='订阅', exact=True).click()
+                expect(page.get_by_text('请先在设置中添加订阅。')).to_be_visible()
+                page.get_by_role('tab', name='节点', exact=True).click()
                 page.get_by_role('button', name='监控设置').click()
                 expect(page.get_by_role('spinbutton', name='重点线路')).to_have_value('5')
                 page.keyboard.press('Escape')
                 assert not (runtime / 'data' / 'close-mode.txt').exists()
                 assert '系统托盘不可用' not in (runtime / 'data' / 'startup.log').read_text(encoding='utf-8')
                 page.get_by_role('button', name='AI 主备', exact=True).click()
+                page.get_by_role('button', name='切换记录', exact=True).click()
+                report = page.get_by_role('dialog', name='切换记录', exact=True)
+                expect(report.get_by_text('本时段暂无记录', exact=True)).to_be_visible()
+                report.screenshot(path=str(output / 'switch-history.png'))
+                page.keyboard.press('Escape')
+                expect(report).not_to_be_visible()
                 page.get_by_role('combobox', name='同步目标').select_option('ios')
                 page.get_by_role('button', name='小火箭设置', exact=True).click()
                 expect(page.get_by_text('请先在主备清单中保留至少两条有效线路。')).to_be_visible()
@@ -137,7 +146,7 @@ def main():
                 (output / 'result.json').write_text(json.dumps({
                     'version': state['version'], 'desktop_shell': True,
                     'installed_shell': installed, 'startup_tab': True,
-                    'packaged_backend': True, 'packaged_ui': True,
+                    'packaged_backend': True, 'packaged_ui': True, 'switch_history': True,
                     'empty_isolated_data': True, 'paused': True,
                     'dialog_keyboard': True, 'shadowrocket_settings': True,
                     'shadowrocket_bundle': True, 'shadowrocket_shortcut': True, 'page_errors': errors,
@@ -149,7 +158,7 @@ def main():
                 process.terminate()
             process.wait(timeout=15)
             # WebView child processes release their profile files after the owned job closes.
-            time.sleep(2)
+            time.sleep(4)
 
 
 if __name__ == '__main__':

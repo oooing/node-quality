@@ -1,0 +1,142 @@
+.r-workspace .r-header.q-view-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  column-gap: 10px;
+}
+.q-view-header > :last-child {justify-self: end}
+.q-view-header h1 > span {overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+.q-view-tabs {justify-self: center}
+.q-view-tabs [role=tab] {min-width: 72px; font-size: 14px; line-height: 1.45}
+.q-view-tabs [aria-selected=true] {
+  color: var(--ink, #145846);
+  font-weight: 650;
+  background: var(--surface, #fff);
+  box-shadow: 0 1px 3px #163d2815;
+}
+.q-view-pane:not([hidden]) {display: flex; flex-direction: column; gap: inherit; min-width: 0}
+.q-view-pane[hidden] {display: none}
+
+.q-subscriptions {
+  --sub-line: var(--line-strong, #dce6df);
+  --sub-ink: var(--ink, #203d30);
+  --sub-muted: var(--ink-2, #596f64);
+  --sub-accent: var(--accent, #17634e);
+  --sub-pale: var(--surface-subtle, #f5f8f6);
+  container-type: inline-size;
+  color: var(--sub-ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 10px;
+  border: 1px solid var(--sub-line);
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+.q-sub-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  gap: 8px;
+}
+.q-sub-title h2 {display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px}
+.q-subscriptions small {display: block; color: var(--sub-muted); font-size: 12px; font-weight: 400}
+.q-subscriptions button {
+  border: 0;
+  background: transparent;
+  color: var(--sub-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.q-sub-title button[aria-expanded=true] svg {transform: rotate(180deg)}
+.q-sub-title button:hover {text-decoration: underline; text-underline-offset: 4px}
+.q-subscriptions button:focus-visible, .q-view-tabs button:focus-visible {
+  outline: 2px solid var(--accent, #297960);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.q-sub-tools {display: flex; align-items: center; gap: 20px}
+.q-sub-tools .q-sort {display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--sub-muted)}
+.q-sub-tools select {
+  min-width: 108px;
+  padding: 6px 9px;
+  border: 1px solid var(--line-strong, #d0ded6);
+  border-radius: 7px;
+  background: var(--surface, #fff);
+  color: var(--sub-ink);
+  font: inherit;
+}
+.q-subscriptions table {width: 100%; border-spacing: 0; table-layout: fixed; text-align: center}
+.q-subscriptions th, .q-subscriptions td {padding: 20px 6px; border-top: 1px solid var(--sub-line)}
+.q-subscriptions thead th {
+  padding-block: 11px;
+  color: var(--sub-muted);
+  background: var(--sub-pale);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.q-subscriptions th[aria-sort] {color: var(--sub-accent); font-weight: 650}
+.q-subscriptions th[aria-sort]::after {content: " ↓"}
+.q-subscriptions tr > :first-child {width: 7%}
+.q-subscriptions tr > :nth-child(2) {width: 21%; text-align: left}
+.q-subscriptions tr > :nth-child(7) {width: 12%}
+.q-subscriptions tr > :last-child {width: 13%; text-align: right; padding-right: 20px}
+.q-subscriptions tbody th {line-height: 1.55; font-weight: 600; overflow-wrap: anywhere}
+.q-subscriptions tbody th small {margin-top: 3px}
+.q-subscriptions tr:has(.q-sub-open) {cursor: pointer}
+.q-subscriptions tr:has(.q-sub-open):is(:hover, :focus-within) {background: var(--accent-soft, #f3f9f6)}
+.q-sub-rank {color: var(--sub-muted); font-weight: 600}
+.q-sub-value, .q-sub-score {position: relative; margin: auto; max-width: 64px; line-height: 1.5}
+.q-sub-value strong {font-weight: 500}
+.q-sub-score strong {font-size: 17px; font-weight: 650}
+.q-subscriptions sup {position: absolute; top: 0; line-height: 1; color: var(--warn, #a55f19); font-size: 11px; margin-left: 2px}
+.q-sub-score > span {
+  position: absolute;
+  inset: auto 0 -7px;
+  height: 4px;
+  background: var(--line, #e6eee9);
+  border-radius: 3px;
+}
+.q-sub-score i {display: block; height: 100%; border-radius: inherit; background: var(--ink-3, #84ae9d)}
+.q-subscriptions [data-leading=true] :is(.q-sub-rank, .q-sub-score strong) {color: var(--sub-accent)}
+.q-subscriptions [data-leading=true] .q-sub-score i {background: var(--sub-accent)}
+.q-sub-method, .q-sub-note {border-top: 1px solid var(--sub-line); padding: 14px 20px; color: var(--sub-muted); font-size: 13px}
+.q-sub-method ul {list-style: none; padding: 0; margin: 10px 0; color: var(--sub-ink)}
+.q-sub-method li {display: grid; grid-template-columns: minmax(110px, 14em) 12em 1fr; gap: 4px 16px; padding: 5px 0; overflow-wrap: anywhere}
+.q-sub-method li > span:last-child {display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--sub-muted)}
+.q-sub-method[data-order="overall"] li {grid-template-columns: minmax(110px, 14em) 18em 1fr}
+.q-sub-empty {padding: 40px 20px; text-align: center; color: var(--ink-2, #596f64)}
+@container (max-width: 835px) {
+  .q-subscriptions tr > :last-child {width: 6%; padding-right: 12px}
+  .q-subscriptions tr > :nth-child(2) {width: 23%}
+  .q-subscriptions tr > :nth-child(7) {width: 13%}
+  .q-subscriptions th, .q-subscriptions td {padding-inline: 4px}
+  .q-sub-open span {display: none}
+  .q-sub-score strong {font-size: 16px}
+  .q-sub-method li {grid-template-columns: minmax(110px, 28%) 11em 1fr; column-gap: 10px}
+  .q-sub-method[data-order="overall"] li {grid-template-columns: minmax(110px, 23%) 18em 1fr}
+}
+@container (max-width: 675px) {
+  .q-subscriptions tr > :nth-child(8) {display: none}
+  .q-subscriptions tr > :nth-child(2) {width: 24%}
+  .q-subscriptions tr > :nth-child(7) {width: 14%}
+  .q-sub-title {padding: 12px}
+  .q-sub-tools {gap: 14px}
+  .q-sub-method li, .q-sub-method[data-order="overall"] li {grid-template-columns: 1fr auto}
+  .q-sub-method li > span:last-child:not(:empty) {grid-column: 1 / -1}
+}
+@media (max-width: 940px) {
+  .q-view-header > .r-header-tools {justify-content: flex-end}
+  .q-view-header > .r-header-tools .q-segment {order: 1}
+  .q-view-tabs [role=tab] {min-width: 58px}
+}
+@media (max-width: 760px) {
+  .r-workspace .r-header.q-view-header {grid-template-columns: 1fr auto; row-gap: 10px}
+  .q-view-tabs {grid-area: 2 / 1 / 3 / -1}
+}

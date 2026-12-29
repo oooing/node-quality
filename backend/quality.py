@@ -5,8 +5,9 @@ from statistics import mean, median, pstdev
 import threading
 import time
 
-from catalog import PanelError
-from recommendations import monitor_rating
+from catalog import PanelError, digest, quality_route
+from quality_history import prepare_history
+from recommendations import combined_score, monitor_rating
 
 ZONE = timezone(timedelta(hours=8))
 DAY = 86400
@@ -79,9 +80,9 @@ def ratio(values):
 
 
 def trend_end(days, now):
-    if days != 7:
+    if days == 1:
         return now
-    # The weekly chart reserves four slots per calendar day, including today.
+    # All rows share the same calendar boundaries, including the unfinished day.
     today = datetime.fromtimestamp(now, ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
     return today.timestamp() + DAY
 
@@ -93,12 +94,24 @@ def connection_trend(samples, days, now):
     start = end - days * DAY
     levels = [0] * bins
     counts = [[0, 0, 0, 0] for _ in range(bins)]  # first, retry, failed, unknown
+    hours = [set() for _ in range(bins)]
+    spans = [None] * bins
     events = {}
     pending = []
     previous = None
     for sample in samples:
         at = sample['at']
-        index = min(bins - 1, max(0, int((at - start) // width)))
+        if at < start or at > now:
+            continue
+        index = min(bins - 1, int((at - start) // width))
+        if sample.get('config_change'):
+            previous = None
+            pending.clear()
+        if sample['status'] != 'unknown':
+            hours[index].add(int((at - start) // 3600))
+            if spans[index] is None:
+                spans[index] = [at, at]
+            spans[index][1] = at
         if sample['status'] == 'down':
             counts[index][2] += 1
             levels[index] = max(levels[index], 3)
@@ -125,7 +138,8 @@ def connection_trend(samples, days, now):
         for event in pending:
             event['recovered'] = at
         pending.clear()
-    return {'trend': levels, 'trend_end': end, 'trend_counts': counts, 'trend_events': events}
+    return {'trend': levels, 'trend_end': end, 'trend_counts': counts, 'trend_events': events,
+            'trend_hours': [len(seen) for seen in hours], 'trend_spans': spans}
 
 
 def summarize(samples, days, now):
@@ -154,14 +168,21 @@ def summarize(samples, days, now):
     speeds = [s for s in samples if s.get('mbps') is not None and s['mbps'] >= 0]
     speed_median = round(median(s['mbps'] for s in speeds), 3) if speeds else None
     outages = []
+    failed = False
+    latest_exit = None
     for sample in samples:
+        if sample.get('config_change'):
+            failed = False
+            latest_exit = None
+        if sample.get('ip'):
+            latest_exit = sample
         if sample['status'] == 'unknown':
             continue
-        open_event = outages and not outages[-1].get('end')
-        if sample['status'] == 'down' and not open_event:
+        if sample['status'] == 'down' and not failed:
             outages.append({'start': sample['at'], 'note': sample['note']})
-        elif sample['status'] == 'up' and open_event:
+        elif sample['status'] == 'up' and failed:
             outages[-1]['end'] = sample['at']
+        failed = sample['status'] == 'down'
     score = None
     breakdown = None
     if len(valid) >= 6 and valid[-1]['at'] - valid[0]['at'] >= 1800:
@@ -196,12 +217,14 @@ def summarize(samples, days, now):
     return {**connection_trend(samples, days, now),
             'samples': len(valid), 'observations': len(samples), 'rate': rate, 'first': first,
             'start': samples[0]['at'] if samples else None,
+            'end': samples[-1]['at'] if samples else None,
             'passed': len(passed), 'first_passed': first_passed,
             'retry_passed': retry_passed, 'retry_credit': RETRY_CREDIT,
             'breakdown': breakdown,
             'mean': avg, 'jitter': jitter, 'score': score, 'changes': changes,
-            'ip_count': len(ips), 'comparisons': comparisons, 'ip': ips[-1]['ip'] if ips else None,
-            'ip_at': ips[-1]['at'] if ips else None,
+            'ip_count': len(ips), 'comparisons': comparisons,
+            'ip': latest_exit['ip'] if latest_exit else None,
+            'ip_at': latest_exit['at'] if latest_exit else None,
             'outages': len(outages), 'last_outage': outages[-1] if outages else None,
             'peak_rate': ratio([s['status'] == 'up' for s in peak]),
             'peak_ms': round(mean(peak_ms)) if peak_ms else None,
@@ -210,6 +233,84 @@ def summarize(samples, days, now):
             'speed_at': speeds[-1]['at'] if speeds else None,
             'speed_range': [min(s['mbps'] for s in speeds), max(s['mbps'] for s in speeds)] if len(speeds) > 1 else None,
             'last': samples[-1] if samples else None}
+
+
+def _subscription_score(values, node_count, reviews=0):
+    # Node purity has up to three decimals. Keep totals reproducible in the UI.
+    points = round(sum(values), 3)
+    count = len(values)
+    return {
+        'score': round(points / count, 1) if count else None,
+        'scored': count, 'points': points, 'review': reviews,
+        'high': sum(value >= 80 for value in values),
+        'eligible': count > 0 and count * 2 >= node_count, 'rank': None,
+    }
+
+
+def _rank_subscriptions(items, metric):
+    def sort_key(item):
+        summary = item['metrics'][metric]
+        score = summary['score']
+        # Match the node list's tie ordering without giving equal scores different ranks.
+        first = item['first'] if metric != 'purity' and score is not None else None
+        return (not summary['eligible'], score is None, -(score or 0), -(first or 0))
+
+    ordered = sorted(items, key=sort_key)
+    previous_score = None
+    rank = 0
+    for position, item in enumerate(ordered, 1):
+        summary = item['metrics'][metric]
+        summary['position'] = position
+        if not summary['eligible']:
+            continue
+        if summary['score'] != previous_score:
+            rank = position
+            previous_score = summary['score']
+        summary['rank'] = rank
+    return ordered
+
+
+def subscription_ranking(profiles, rows):
+    """Combine the two displayed subscription scores, each with its own coverage."""
+    groups = {key: [] for key in profiles}
+    for row in rows:
+        if row['profile_id'] in groups:
+            groups[row['profile_id']].append(row)
+
+    ranking = []
+    for key, nodes in groups.items():
+        monitored = [node for node in nodes if node['minutes']]
+        scored = [node['stats'] for node in monitored
+                  if node.get('stats') and node['stats'].get('score') is not None]
+        ratings = [node['rating'] for node in monitored
+                   if (node.get('rating') or {}).get('purity') is not None]
+        quality = _subscription_score([s['score'] for s in scored], len(nodes))
+        purity = _subscription_score([r['purity'] for r in ratings], len(nodes),
+                                     sum(bool(r.get('review')) for r in ratings))
+        # A disconnected node can still contribute to either column. Only the
+        # separate count of high-scoring nodes uses individual overall scores.
+        overall = {
+            'score': None, 'rank': None, 'review': purity['review'],
+            'eligible': quality['eligible'] and purity['eligible'],
+            'high': sum(r.get('overall') is not None and r['overall'] >= 80 for r in ratings),
+        }
+        if quality['score'] is not None and purity['score'] is not None:
+            overall['score'] = round(combined_score(purity['score'], quality['score']), 1)
+        ranking.append({
+            'profile_id': key, 'name': profiles[key], 'nodes': len(nodes),
+            'monitored': len(monitored),
+            'metrics': {'quality': quality, 'purity': purity, 'overall': overall},
+            'rate': round(mean(item['rate'] for item in scored), 1) if scored else None,
+            'first': round(mean(item['first'] for item in scored), 1) if scored else None,
+        })
+
+    _rank_subscriptions(ranking, 'purity')
+    _rank_subscriptions(ranking, 'overall')
+    ranking = _rank_subscriptions(ranking, 'quality')
+    # Keep the original overview fields for clients using the quality-only list.
+    for item in ranking:
+        item.update(item['metrics']['quality'])
+    return ranking
 
 
 class QualityMonitor:
@@ -232,6 +333,7 @@ class QualityMonitor:
                 CREATE INDEX IF NOT EXISTS quality_time ON quality_samples(at);
                 CREATE TABLE IF NOT EXISTS quality_timers (node TEXT PRIMARY KEY, payload TEXT NOT NULL);
             """)
+            prepare_history(db, service)
             self.timers = {k: json.loads(v) for k, v in db.execute('SELECT node,payload FROM quality_timers')}
             self.auto_attempts = [row[0] for row in db.execute(
                 "SELECT at FROM quality_samples WHERE at>? AND json_extract(payload,'$.auto_speed')=1 ORDER BY at",
@@ -268,32 +370,85 @@ class QualityMonitor:
         t = self.timers.get(node['id'], {})
         return t if t.get('fingerprint') == node['fingerprint'] else {}
 
+    def follow_refresh(self, previous, current):
+        """Retain the user's monitoring scope, never dial a replacement on their behalf."""
+        routes = {(n['profile_id'], quality_route(n)): n for n in current if not n.get('ambiguous_route')}
+        replacements = {}
+        for old in previous:
+            new = routes.get((old['profile_id'], quality_route(old)))
+            if new and new['id'] != old['id'] and not old.get('ambiguous_route'):
+                replacements[old['id']] = new
+        if not replacements:
+            return
+        plan = dict(self.plan)
+        for field in ('nodes', 'exclude'):
+            plan[field] = [replacements[key]['id'] if key in replacements else key for key in plan[field]]
+        if plan != self.plan:
+            self.service.save_settings({'quality': plan})
+        # Favorite-only monitoring must keep its cadence as well. Leave risk,
+        # IP, manual jobs, timers and AI selection bound to their exact configs.
+        with self.store.connect() as db:
+            for old_id, node in replacements.items():
+                db.execute("""UPDATE OR IGNORE favorites SET node_id=?,
+                           payload=json_set(payload,'$.id',?,'$.name',?,'$.type',?,'$.profile_name',?)
+                           WHERE node_id=? AND json_extract(payload,'$.profile_id')=?""",
+                           (node['id'], node['id'], node['name'], node['type'], node['profile_name'],
+                            old_id, node['profile_id']))
+        self.cache.clear()
+
     def summary(self, node, days, now, detail=False):
         key = node['id']
         clock = self.timer(node)
-        if not clock and not detail:
+        if not clock and not detail and node.get('config') and digest(node['config']) != node['fingerprint']:
             return None
+        route = quality_route(node)
         cache_key = (key, days)
-        revision = (node['fingerprint'], clock.get('last'), int(now // 60))
+        revision = (route, node['fingerprint'], clock.get('last'), int(now // 60))
         cached = self.cache.get(cache_key)
         if not detail and cached and cached[0] == revision:
             return cached[1]
+        start = trend_end(days, now) - DAY * days
         with self.store.connect() as db:
-            rows = db.execute('SELECT payload FROM quality_samples WHERE node=? AND fingerprint=? AND at BETWEEN ? AND ? ORDER BY at,id',
-                              (key, node['fingerprint'], trend_end(days, now) - DAY * days, now))
-            samples = [json.loads(row[0]) for row in rows]
+            previous = None
+            if detail:
+                # Recognize a change on the first sample without scoring the preceding observation.
+                prior = db.execute('''SELECT fingerprint FROM quality_samples
+                                      WHERE profile=? AND route=? AND at<?
+                                      ORDER BY at DESC,id DESC LIMIT 1''',
+                                   (node['profile_id'], route, start)).fetchone()
+                if prior:
+                    previous = prior[0]
+            rows = db.execute('''SELECT fingerprint,payload FROM quality_samples
+                                 WHERE profile=? AND route=? AND at BETWEEN ? AND ? ORDER BY at,id''',
+                              (node['profile_id'], route, start, now))
+            samples = []
+            for fingerprint, raw in rows:
+                sample = json.loads(raw)
+                if previous is not None and fingerprint != previous:
+                    sample['config_change'] = True
+                samples.append(sample)
+                previous = fingerprint
+        if not samples and not clock and not detail:
+            self.cache[cache_key] = (revision, None)
+            return None
         result = summarize(samples, days, now)
+        if previous != node['fingerprint']:
+            # Keep the period score, but don't report a stale exit or live status.
+            result.update(last=None, ip=None, ip_at=None)
         self.cache[cache_key] = (revision, result)
         if detail:
             events = []
             previous_ips = {}
             failed = False
             for sample in samples:
+                if sample.get('config_change'):
+                    failed = False
                 source = sample.get('ip_source', 'ipify')
                 previous = previous_ips.get(source)
                 change = sample.get('ip') and previous and sample['ip'] != previous
                 recovered = failed and sample['status'] == 'up'
-                if change or recovered or (not failed and sample['status'] == 'down') or sample.get('extra_error') or sample.get('mbps') is not None:
+                if (sample.get('config_change') or change or recovered or (not failed and sample['status'] == 'down')
+                        or sample.get('extra_error') or sample.get('mbps') is not None):
                     events.append(dict(sample, previous_ip=previous if change else None, recovered=recovered))
                 if sample.get('ip'):
                     previous_ips[source] = sample['ip']
@@ -356,9 +511,11 @@ class QualityMonitor:
                 info['rating'] = monitor_rating(n, latest.get(node_id), attempts.get(node_id),
                                                 observed, info['stats'], checked)
             rows.append(info)
+        subscriptions = subscription_ranking(profiles, rows) if not key and not include_all else []
         with self.lock:
             used = self.usage(now)
-            return {'rows': rows, 'plan': plan, 'active': self.active, 'queued': list(self.pending),
+            return {'rows': rows, 'subscriptions': subscriptions,
+                    'plan': plan, 'active': self.active, 'queued': list(self.pending),
                     'auto_speed_count': sum(t > now - DAY for t in self.auto_attempts),
                     'auto_speed_limit': AUTO_SPEED_LIMIT, 'auto_speed_gap': AUTO_SPEED_GAP // 60,
                     'used': used, 'limited': used + 4 * REQUEST_BYTES > plan['daily_mb'] * 1000000,
@@ -402,8 +559,10 @@ class QualityMonitor:
             t['retry'] = now + min(minutes * 60, 600)
         with self.lock:
             with self.store.connect() as db:
-                db.execute('INSERT INTO quality_samples(node,fingerprint,at,cost,payload) VALUES(?,?,?,?,?)',
-                           (key, node['fingerprint'], now, cost, json.dumps(sample, ensure_ascii=False)))
+                db.execute('''INSERT INTO quality_samples(node,fingerprint,at,cost,payload,profile,route)
+                              VALUES(?,?,?,?,?,?,?)''',
+                           (key, node['fingerprint'], now, cost, json.dumps(sample, ensure_ascii=False),
+                            node['profile_id'], quality_route(node)))
                 db.execute('INSERT OR REPLACE INTO quality_timers VALUES(?,?)', (key, json.dumps(t)))
             self.timers[key] = t
             if sample.get('auto_speed'):
@@ -527,4 +686,3 @@ class QualityMonitor:
             self.active = None
             self.next_probe = max(self.next_probe, time.time() + 2)
         return True
-

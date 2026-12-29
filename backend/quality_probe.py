@@ -107,4 +107,3 @@ def measurements(port, options):
     if errors:
         result['extra_error'] = '，'.join(errors)
     return result
-

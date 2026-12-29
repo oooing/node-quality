@@ -1,3 +1,4 @@
+:root { --q-empty: #e2eae6; }
 .q-card-info,.q-actions,.q-toolbar,.q-flex,.q-controls,.q-search,.q-choices,.q-check,.q-field,.q-field span,.q-legend,.q-status>span,.q-legend span,.q-choices label {
   display:flex; align-items:center; gap:8px;
 }

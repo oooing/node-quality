@@ -24,3 +24,4 @@ tests/acceptance_live.py
 # Local design explorations are not part of the desktop distribution.
 demos/
 frontend/node_modules/
+.launcher/

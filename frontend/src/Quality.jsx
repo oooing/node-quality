@@ -1,12 +1,13 @@
-import React, {useEffect, useRef, useState} from 'react';
-import {Tooltip} from '@astryxdesign/core/Tooltip';
+import React, {useEffect, useState} from 'react';
+import {monitorTime as fmt, Trend, TrendHeader, TrendLegend} from './QualityTrend.jsx';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {ContextMenu} from '@astryxdesign/core/ContextMenu';
 import {Activity, ChevronRight, Gauge, GitBranch, Pause, Play, RefreshCw, Search, Settings, Heart, X} from 'lucide-react';
 import {api} from './api.js';
 import {useFailoverEntry} from './useFailoverEntry.js';
-import {B, IB, fmt, purityHint} from './shared.jsx';
+import {B, IB, purityHint} from './shared.jsx';
 import './quality.css';
+import {QualityTabs, scoreOrders, SubscriptionQuality} from './SubscriptionQuality.jsx';
 
 export const ranges = [[1,'24 小时'],[7,'7 天'],[30,'30 天']];
 const presets = [['省流',60,12],['均衡',30,6],['精细',5,1]];
@@ -25,73 +26,6 @@ function period(plan,row){
 export function Segments({options,value,onChange,label}){
   return <div className="q-segment" role="group" aria-label={label}>{options.map(([id,text])=>
     <button type="button" key={id} aria-pressed={value===id} onClick={()=>onChange(id)}>{text}</button>)}</div>;
-}
-
-const trendLabels = ['无记录', '正常', '重试成功', '偶发失败', '连续失败'];
-const clock = new Intl.DateTimeFormat('zh-CN', {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
-const weekDate = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit'});
-const weekClock = new Intl.DateTimeFormat('zh-CN', {...clock.resolvedOptions(),timeZone:'Asia/Shanghai'});
-
-function TrendLegend() {
-  return <div className="q-legend">{[1,2,3,4,0].map(level=>
-    <span key={level} data-level={level}>{trendLabels[level]}</span>)}</div>;
-}
-
-function TrendInfo({stats, weekly, start, end, index, level, keepOpen, hide}) {
-  const dateOf = at => weekly ? weekDate.format(at*1000) : fmt(at).split(' ')[0];
-  const day = dateOf(start);
-  function time(at, seconds=true) {
-    const date = dateOf(at);
-    const value = (weekly ? weekClock : clock).format(at*1000);
-    return (date===day ? '' : date+' ') + (seconds ? value : value.slice(0,5));
-  }
-  const [normal,retry,failed,unknown] = stats?.trend_counts?.[index] || [0,0,0,0];
-  const events = stats?.trend_events?.[index] || [];
-  return <span className="q-trend-info" onPointerEnter={keepOpen} onPointerLeave={hide}
-    onClick={event=>event.stopPropagation()}>
-    <strong>{day} {time(start,false)} – {time(end,false)}</strong>
-    {normal+retry+failed>0 && <span>正常 {normal} · 重试成功 {retry} · 失败 {failed}</span>}
-    {unknown>0 && <span>未确认 {unknown} 次</span>}
-    {!level && !unknown && <span>这段时间没有检测记录</span>}
-    {events.map(({times,recovered,consecutive},i)=><span className="q-incident" key={i}>
-      <span><b>{consecutive?'连续失败':'偶发失败'}</b>{times.map(at=>time(at)).join('、')}</span>
-      <span>{recovered ? '测到恢复　'+time(recovered) : '尚未测到恢复'}</span>
-    </span>)}
-  </span>;
-}
-
-function Trend({stats, days, data, showDates=false}) {
-  const [index, setIndex] = useState(null);
-  const anchor = useRef(null);
-  const hideTimer = useRef(null);
-  const keepOpen = () => clearTimeout(hideTimer.current);
-  function hide() {
-    keepOpen();
-    hideTimer.current = setTimeout(()=>setIndex(null), 160);
-  }
-  useEffect(()=>()=>clearTimeout(hideTimer.current), []);
-  const weekly = days===7;
-  const levels = stats?.trend || Array(days===1?24:weekly?28:30).fill(0);
-  const width = days * 86400 / levels.length;
-  const end = stats?.trend_end ?? data.trend_end ?? data.now;
-  const startOf = i => end - (levels.length-i)*width;
-  const active = index !== null && index < levels.length && startOf(index)<=data.now;
-  const cells = levels.map((level,i)=>{
-    if(weekly && startOf(i)>data.now) return <i key={i} className="q-future" aria-hidden="true"/>;
-    return <i key={i} ref={index===i ? anchor : null} data-level={level}
-      aria-label={trendLabels[level]} onPointerEnter={()=>{keepOpen(); setIndex(i);}}
-      onPointerDown={()=>setIndex(null)}/>;
-  });
-  return <span className={weekly?'q-trend q-week':'q-trend'} aria-label="连通记录" onPointerLeave={hide}>
-    {weekly ? Array.from({length:7},(_,day)=>
-      <span className="q-day" key={day}>
-        {cells.slice(day*4,day*4+4)}
-        {showDates && <span className="q-day-date">{weekDate.format(startOf(day*4)*1000)}</span>}
-      </span>) : cells}
-    {active && <Tooltip key={index} isOpen anchorRef={anchor} delay={0}
-      content={<TrendInfo stats={stats} weekly={weekly} start={startOf(index)} end={startOf(index+1)} index={index} level={levels[index]}
-        keepOpen={keepOpen} hide={hide}/>}/>}
-  </span>;
 }
 
 function Sheet({title,children,onClose,busy,actions}){
@@ -156,7 +90,7 @@ function Plan({data,profiles,onClose,onSave,busy,error}){
 }
 
 const sortNames={
-  quality:'质量优先', purity:'纯净优先', overall:'综合排名',
+  ...scoreOrders,
   issues:'异常优先', ip:'IP 变化多', recent:'最近检查'
 };
 
@@ -181,7 +115,7 @@ function Calculation({row,days,order,rank}){
   ];
   const missingOverall=!r?'暂无有效纯净度':s.score==null?'质量采样不足':'最近监控未确认连通';
   const key={quality:s.score,purity:r?.purity,overall:r?.overall,issues:statuses[s.last?.status],
-    ip:units(s.changes,' 次'),recent:s.last&&fmt(s.last.at)}[order];
+    ip:units(s.changes,' 次'),recent:s.last&&fmt(s.end ?? s.last?.at)}[order];
   function revealCalculation(event){
     const section=event.currentTarget;
     if(!section.open)return;
@@ -193,7 +127,7 @@ function Calculation({row,days,order,rank}){
     <summary>怎么算 <small>{sortNames[order]} · {key==null?'暂无排名':rank>0?'当前列表第 '+rank+' 条':'不在当前列表'}</small></summary>
     <p>{rules[order]}{order==='quality'||order==='overall'?'同分时，一次连通率高的排在前面。':'同值保持原顺序。'}</p>
     <div className="q-calc-row">
-      <b>{period}</b><span>{s.start?fmt(s.start)+' 至 '+fmt(s.last.at):'无监控记录'}</span><strong>{s.samples} 次有效</strong>
+      <b>{period}</b><span>{s.start?fmt(s.start)+' 至 '+fmt(s.end ?? s.last?.at):'无监控记录'}</span><strong>{s.samples} 次有效</strong>
     </div>
     {s.samples>0&&<p>一次连通 {s.first_passed} 次，重试成功 {s.retry_passed} 次，未连通 {s.samples-s.passed} 次。
       最终连通率 {s.passed} ÷ {s.samples} ≈ {s.rate}%。</p>}
@@ -232,7 +166,8 @@ function Calculation({row,days,order,rank}){
     <p>纯净度取最近一次有效的 IPPure 评分，不按时段平均。星号表示待复查。</p>
     <p>综合分取纯净度的 ⅔ 加质量的 ⅓，保留一位小数。三项分数均越高越好。</p>
     <p>每格代表{days===1?' 1 小时':days===7?' 6 小时':' 1 天'}。浅红表示偶发失败，深红表示相邻两次检测均失败且间隔不超过 1 小时。</p>
-    <p>悬停可看实际检测时间，包含额外复查。灰色表示没有有效记录。</p>
+    {days === 30 && <p>按北京时间每天一格，颜色取当天最差的连通状态。满格表示 24 个小时均有记录，半格表示只测到部分小时，灰色表示没有有效记录。</p>}
+    {days !== 30 && <p>悬停可看实际检测时间，包含额外复查。灰色表示没有有效记录。</p>}
     <p>连通率只统计定期有效采样。延迟取连通样本的平均值，波动取总体标准差，均按毫秒取整。连续未连通算一次断线，IP 只在同一来源内比较。</p>
     <p>晚间为北京时间 19–23 点。1 MB 测速包含连接时间，仅反映小文件下载表现。</p>
   </details>;
@@ -260,8 +195,8 @@ function Details({row,days,data,onClose,busy,error,probe,order,rank}){
         <small>{name}{name==='纯净度'&&' · 越高越好'}</small><strong>{value}</strong>
       </div>
     )}</div>
-    <Trend stats={stats} days={days} data={data} showDates/>
-    <TrendLegend/>
+    <div><Trend stats={stats} days={days} data={data} showDates/></div>
+    <TrendLegend days={data.days}/>
     <div className="q-facts">
       <div>评分 IP <strong>{row.rating?.ip || '—'}</strong>
         <small>{row.rating ? ['IPPure',fmt(row.rating.checked_at),row.rating.review?'待复查':''].filter(Boolean).join(' · ') : '请先在线路列表检测纯净度'}</small>
@@ -279,7 +214,7 @@ function Details({row,days,data,onClose,busy,error,probe,order,rank}){
     <Segments label="监控记录" options={[[ 'events','变化记录'],['recent','最近检查']]} value={tab} onChange={setTab}/>
     <div className="q-history">{stats[tab]?.length?stats[tab].map(s=>
       <div key={s.at}><time>{fmt(s.at)}</time><span className={s.status==='down'?'q-bad':''}>
-        {[s.recovered?'恢复连通':s.note||statuses[s.status],s.previous_ip?s.previous_ip+' → '+s.ip:s.ip,s.mbps!=null?s.mbps+' Mbps':'',s.extra_error].filter(Boolean).join(' · ')}
+        {[tab === 'events' && s.config_change && '首次测到新配置', s.recovered?'恢复连通':s.note||statuses[s.status],s.previous_ip?s.previous_ip+' → '+s.ip:s.ip,s.mbps!=null?s.mbps+' Mbps':'',s.extra_error].filter(Boolean).join(' · ')}
       </span><small>{units(s.ms,' ms')}</small></div>):<p className="q-muted">{tab==='events'?'暂无变化':'等待首次检查'}</p>}</div>
   </Sheet>;
 }
@@ -307,7 +242,7 @@ function QualityList({rows,data,days,open,onFavorite,favoritePending,empty,order
       <span className={order==='quality'?'q-sorted':''}>质量</span>
       <span className={order==='purity'?'q-sorted':''} title={purityHint}>纯净度</span>
       <span className={order==='overall'?'q-sorted':''} title="纯净度占 ⅔，质量占 ⅓，越高越好">综合分</span>
-      <span>连通率</span><span>延迟 / 波动</span><span>IP 变化</span><span>连通记录</span><span/>
+      <span>连通率</span><span>延迟 / 波动</span><span>IP 变化</span><TrendHeader days={days} data={data}/><span/>
     </div>
     {rows.map(r=>{
       const s=r.stats, last=s?.last, active=r.id===data.active;
@@ -323,7 +258,10 @@ function QualityList({rows,data,days,open,onFavorite,favoritePending,empty,order
         <button type="button" className="q-cols q-row" onClick={()=>open(r.id)} aria-label={'查看质量 '+r.name}>
         <span className="q-route" title={r.name+' · '+r.profile}><strong>{r.name}</strong>
           <small>{r.profile} · 每 {r.minutes} 分钟</small></span>
-        <span className={(order==='quality'?'q-score ':'')+(active?'q-active':last?.status==='down'?'q-bad':status?'q-muted':'')}>{status||s.score}</span>
+        <span className={order === 'quality' ? 'q-score' : ''}>
+          {s?.score}
+          {status && <span className={'q-score-status ' + (active ? 'q-active' : last?.status === 'down' ? 'q-bad' : 'q-muted')}>{status}</span>}
+        </span>
         <span className={order==='purity'?'q-score':''} title={purityTip}>
           {units(rating?.purity)}{rating?.review&&<sup aria-label="待复查">*</sup>}
         </span>
@@ -344,6 +282,8 @@ function QualityList({rows,data,days,open,onFavorite,favoritePending,empty,order
 }
 
 export default function Quality({days,setDays,refresh,notify,profiles,onFavorite,favoritePending}){
+  const [view, setView] = useState('nodes');
+  const [subscriptionOrder, setSubscriptionOrder] = useState('quality');
   const [data,setData]=useState(null);
   const [source,setSource]=useState('');
   const [query,setQuery]=useState('');
@@ -382,6 +322,15 @@ export default function Quality({days,setDays,refresh,notify,profiles,onFavorite
     }catch(e){setError(e.message)}
     finally{setBusy(false)}
   }
+  function inspectSubscription(id) {
+    setSource(id);
+    setMetric('all');
+    setQuery('');
+    setOrder(subscriptionOrder);
+    setView('nodes');
+    document.getElementById('quality-tab-nodes')?.focus();
+  }
+
   async function changeFavorite(row){
     if(favoritePending(row.id))return;
     const saved=await onFavorite(row);
@@ -404,8 +353,8 @@ export default function Quality({days,setDays,refresh,notify,profiles,onFavorite
   const profileId=onlyFavorites?source.slice('favorites:'.length):source;
   const scope=(onlyFavorites?favorites:monitored).filter(r=>!profileId||r.profile_id===profileId);
   const empty=onlyFavorites&&!scope.length?'当前范围内暂无收藏，点击线路前的爱心即可收藏。':'没有匹配的线路';
-  const sampled=scope.filter(r=>r.stats?.last);
-  const failed=sampled.filter(r=>r.stats.last.status==='down');
+  const sampled=scope.filter(r=>r.stats?.observations);
+  const failed=sampled.filter(r=>r.stats.last?.status==='down');
   const working=data.rows.find(r=>r.id===active);
   const metrics=[['all','监控范围',scope],['sampled','已有记录',sampled],['down','最近未连通',failed],
     ['changed','IP 有变化',sampled.filter(r=>r.stats.changes>0)]];
@@ -436,45 +385,65 @@ export default function Quality({days,setDays,refresh,notify,profiles,onFavorite
   const progress=working?'正在检查 '+working.name:!plan.enabled?'已暂停':limited?'今日预算已用完':!monitored.length?'请选择线路':
     monitored.some(r=>!r.stats?.last)?'正在采样':'按计划检查';
   return <>
-    <header className="r-header q-header"><h1>质量监控</h1>
+    <header className="r-header q-header q-view-header"><h1>质量监控</h1>
+      <QualityTabs value={view} onChange={setView}/>
       <div className="q-actions"><B icon={Settings} variant="ghost" onClick={()=>{setError('');setEditing(true)}}>监控设置</B>
       <B variant={plan.enabled?'secondary':'primary'} icon={plan.enabled?Pause:Play} isDisabled={busy||(!plan.enabled&&!monitored.length)}
          onClick={()=>save({...plan,enabled:!plan.enabled})}>{plan.enabled?'暂停监控':'开始监控'}</B></div>
     </header>
     <main className="r-main q-main">
-      <div className="q-toolbar"><Segments label="统计时段" value={days} onChange={setDays} options={ranges}/>
-        <div className="q-controls"><label className="q-search"><Search size={15}/><input aria-label="搜索监控线路" placeholder="搜索线路或 IP" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-          <select aria-label="筛选订阅" value={source} onChange={e=>{setSource(e.target.value);setMetric('all')}}>
-            <option value="">全部订阅</option>
-            <option value="favorites:">收藏节点（{favorites.length}）</option>
-            <optgroup label="按订阅查看">{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
-            <optgroup label="只看该订阅的收藏">{profiles.filter(p=>favoriteSources.has(p.id)||source==='favorites:'+p.id).map(p=>
-              <option key={p.id} value={'favorites:'+p.id}>{p.name} · 收藏</option>)}</optgroup>
-          </select>
-          <label className="q-sort">排序
-            <select aria-label="监控排序" value={order} onChange={e=>setOrder(e.target.value)}>
-              {Object.entries(sortNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
-        </div>
+      <div className="q-view-pane" id="quality-panel-nodes" role="tabpanel"
+        aria-labelledby="quality-tab-nodes" hidden={view !== 'nodes'}>
+        {view === 'nodes' && <>
+          <div className="q-toolbar"><Segments label="统计时段" value={days} onChange={setDays} options={ranges}/>
+            <div className="q-controls"><label className="q-search"><Search size={15}/><input aria-label="搜索监控线路" placeholder="搜索线路或 IP" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+              <select aria-label="筛选订阅" value={source} onChange={e=>{setSource(e.target.value);setMetric('all')}}>
+                <option value="">全部订阅</option>
+                <option value="favorites:">收藏节点（{favorites.length}）</option>
+                <optgroup label="按订阅查看">{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
+                <optgroup label="只看该订阅的收藏">{profiles.filter(p=>favoriteSources.has(p.id)||source==='favorites:'+p.id).map(p=>
+                  <option key={p.id} value={'favorites:'+p.id}>{p.name} · 收藏</option>)}</optgroup>
+              </select>
+              <label className="q-sort">排序
+                <select aria-label="监控排序" value={order} onChange={e=>setOrder(e.target.value)}>
+                  {Object.entries(sortNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+          <section className="q-panel">
+            <div className="q-flex q-status"><span role="status"><Activity size={17} className={working?'q-pulse':''}/>{progress}</span>
+              <span className="q-muted">今日估算 {(data.used/1000000).toFixed(2)} / {plan.daily_mb} MB</span>
+            </div>
+            <div className="q-flex q-overview">{metrics.map(([key,label,rows])=>
+              <button key={key} aria-pressed={metric===key} onClick={()=>{setMetric(key===metric?'all':key)}}>
+                {label} <strong className={key==='down'&&rows.length?'q-bad':''}>{rows.length}</strong>
+              </button>)}
+            </div>
+          </section>
+          {issue&&<p className="q-warning" role="alert">{issue}</p>}
+          {!plan.enabled&&!monitored.some(r=>r.stats?.last)&&<p className="q-muted">开启后按计划检查，退出云鉴后停止。不会切换当前线路。</p>}
+          <div className="q-flex"><h2>监控线路 <small>{filtered.length}</small>
+            <small>{days!==data.days?'正在更新…':coverage}</small></h2>
+            <TrendLegend days={data.days}/>
+          </div>
+          <QualityList rows={filtered} order={order} empty={empty} notify={notify} onFavorite={changeFavorite} favoritePending={favoritePending} data={data} days={data.days} open={id=>{setSelected(id);setError('')}}/>
+        </>}
       </div>
-      <section className="q-panel">
-        <div className="q-flex q-status"><span role="status"><Activity size={17} className={working?'q-pulse':''}/>{progress}</span>
-          <span className="q-muted">今日估算 {(data.used/1000000).toFixed(2)} / {plan.daily_mb} MB</span>
-        </div>
-        <div className="q-flex q-overview">{metrics.map(([key,label,rows])=>
-          <button key={key} aria-pressed={metric===key} onClick={()=>{setMetric(key===metric?'all':key)}}>
-            {label} <strong className={key==='down'&&rows.length?'q-bad':''}>{rows.length}</strong>
-          </button>)}
-        </div>
-      </section>
-      {issue&&<p className="q-warning" role="alert">{issue}</p>}
-      {!plan.enabled&&!monitored.some(r=>r.stats?.last)&&<p className="q-muted">开启后按计划检查，退出云鉴后停止。不会切换当前线路。</p>}
-      <div className="q-flex"><h2>监控线路 <small>{filtered.length}</small>
-        <small>{days!==data.days?'正在更新…':coverage}</small></h2>
-        <TrendLegend/>
+      <div className="q-view-pane" id="quality-panel-subscriptions" role="tabpanel"
+        aria-labelledby="quality-tab-subscriptions" hidden={view !== 'subscriptions'}>
+        {view === 'subscriptions' && <>
+          <div className="q-toolbar">
+            <Segments label="统计时段" value={days} onChange={setDays} options={ranges}/>
+            <small>{!plan.enabled ? '监控已暂停' : limited ? '已达今日预算' : '按计划监控'}</small>
+          </div>
+          {issue && <p className="q-warning" role="alert">{issue}</p>}
+          {days === data.days
+            ? <SubscriptionQuality items={data.subscriptions} order={subscriptionOrder}
+                onOrder={setSubscriptionOrder} onInspect={inspectSubscription}/>
+            : !issue && <p role="status" className="q-muted">正在更新订阅排名…</p>}
+        </>}
       </div>
-      <QualityList rows={filtered} order={order} empty={empty} notify={notify} onFavorite={changeFavorite} favoritePending={favoritePending} data={data} days={data.days} open={id=>{setSelected(id);setError('')}}/>
     </main>
     {editing&&<Plan data={data} profiles={profiles} onClose={close} busy={busy} error={error} onSave={save}/>}
     {selected&&data.detail?.id===selected&&<Details row={data.detail} order={order} rank={filtered.findIndex(r=>r.id===selected)+1} days={data.days} data={data} onClose={close}

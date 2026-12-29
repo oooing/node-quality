@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {GripVertical, CircleAlert, Globe2, History, RefreshCw, Settings2, X} from 'lucide-react';
 import {AiDomains} from './AiDomains.jsx';
+import {SwitchHistory} from './SwitchHistory.jsx';
 import {NasFailover} from './NasFailover.jsx';
 import {Shadowrocket} from './Shadowrocket.jsx';
 import {ClashVersions} from './ClashVersions.jsx';
@@ -255,6 +256,7 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
     <header className="r-header q-header ai-header">
       <h1>AI 主备</h1>
       <div className="q-flex">
+        <SwitchHistory days={days}/>
         <B variant="ghost" icon={Globe2} isDisabled={busy} onClick={()=>setDomainsOpen(true)}>分流域名</B>
         <B variant="ghost" icon={History} isDisabled={!info || busy || dirty || !!info.reason}
           onClick={()=>setVersions('list')}>配置版本</B>

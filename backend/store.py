@@ -41,6 +41,11 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS ping0_checks_node ON ping0_checks(node_id, checked_at DESC);
                 CREATE TABLE IF NOT EXISTS favorites (node_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS ai_switches (
+                    id INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL,
+                    node TEXT NOT NULL, previous TEXT, position INTEGER, down_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS ai_switches_time ON ai_switches(at DESC, id DESC);
                 CREATE TABLE IF NOT EXISTS latency (node_id TEXT PRIMARY KEY, checked_at TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS task_events (
                     id INTEGER PRIMARY KEY,

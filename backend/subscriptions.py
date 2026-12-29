@@ -1,4 +1,5 @@
 """Read client profiles, own their copies, and refresh without writing to Clash."""
+from collections import Counter
 import copy
 import json
 import os
@@ -11,7 +12,7 @@ from urllib.parse import urlsplit
 import requests
 import yaml
 
-from catalog import PanelError, digest, node_id
+from catalog import PanelError, digest, node_id, route_label
 
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -107,6 +108,14 @@ def fetch_yaml(url, headers=None):
         raise PanelError('链接返回的内容不是 Clash 兼容的线路列表。') from None
 
 
+def mark_ambiguous(nodes, counts=None):
+    if counts is None:
+        counts = Counter(route_label(n['config']) for n in nodes)
+    for node in nodes:
+        if counts[route_label(node['config'])] > 1:
+            node['ambiguous_route'] = True
+
+
 def extract_nodes(data, profile, base=None, download=False):
     proxies = data.get('proxies', [])
     if not isinstance(proxies, list):
@@ -132,6 +141,7 @@ def extract_nodes(data, profile, base=None, download=False):
             raise PanelError('未能读取线路，请检查链接或重新导入文件。')
         proxies.extend(items)
     nodes, seen = [], set()
+    labels = Counter()
     for proxy in proxies:
         if not isinstance(proxy, dict) or not isinstance(proxy.get('name'), str):
             continue
@@ -139,6 +149,7 @@ def extract_nodes(data, profile, base=None, download=False):
             continue
         if re.match(r'^(剩余流量|套餐到期|距离下次重置|注意[:：])', proxy['name']):
             continue
+        labels[route_label(proxy)] += 1
         key = node_id(profile['id'], proxy)
         if key in seen:
             continue
@@ -153,6 +164,7 @@ def extract_nodes(data, profile, base=None, download=False):
                       'config': proxy, 'fingerprint': digest(proxy), 'unsupported': reason})
     if not nodes:
         raise PanelError('列表里没有可识别的线路，保留上次线路。')
+    mark_ambiguous(nodes, labels)
     return nodes
 
 
@@ -166,6 +178,8 @@ class Subscriptions:
         self.items = {}
         if self.path.exists():
             self.items = json.loads(self.path.read_text(encoding='utf-8'))
+            for profile in self.items.values():
+                mark_ambiguous(profile.get('nodes', []))
         self.scan()
 
     def save(self):

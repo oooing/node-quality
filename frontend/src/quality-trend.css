@@ -1,0 +1,43 @@
+.q-trend .q-partial {
+  position: relative;
+  overflow: hidden;
+}
+.q-trend .q-partial::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 50%;
+  background: var(--q-empty);
+}
+.q-legend {
+  flex-wrap: wrap;
+}
+.q-legend span.q-half-key::before {
+  height: 12px;
+  border-radius: 2px;
+  background: linear-gradient(var(--q-empty) 50%, currentColor 50%);
+}
+.q-month-header {
+  display: flex;
+  gap: 3px;
+  container-type: inline-size;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+@container (width < 126px) {
+  .q-month-header span:nth-child(2) {display: none}
+}
+.q-month-dates {
+  display: grid;
+  font-variant-numeric: tabular-nums;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  column-gap: 4px;
+  font-size: 12px;
+  color: var(--ink-3, #597164);
+  margin-top: 5px;
+}
+.q-month-dates span {justify-self: center}
+.q-month-dates span:first-child {justify-self: start}
+.q-month-dates span:last-child {justify-self: end}
+.cl-insp-body .q-month-dates {column-gap: 3px}
+.q-row .q-score-status {display: block; font-size: 12px; font-weight: 400}
