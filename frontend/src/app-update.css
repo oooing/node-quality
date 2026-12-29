@@ -1,0 +1,37 @@
+.sidebar-links, .update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sidebar-links { flex-wrap: wrap; gap: 4px; }
+.app-github, .update-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 550;
+  text-decoration: none;
+}
+.sidebar-links .app-github { padding: 0 9px; color: var(--ink-2); }
+.app-github:hover { text-decoration: underline; }
+.sidebar-links .app-github:hover { text-decoration: none; background: rgba(0, 0, 0, .055); }
+.app-update-url { font-size: 12px; user-select: text; overflow-wrap: anywhere; }
+.update-notice { background: var(--accent-soft); padding: 5px 10px; font-size: 12px; text-align: left; }
+.update-notice.has-error { color: var(--warn); background: var(--warn-bg); }
+.update-notice:hover { filter: brightness(.95); }
+.update-notice svg { flex: none; }
+.app-update { display: grid; gap: 14px; min-width: 0; }
+.app-update .update-row { flex-wrap: wrap; }
+.app-update .update-row > div { flex: 1 1 185px; }
+.app-update h3 { font-size: 14px; font-weight: 600; }
+.app-update p { margin-top: 4px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
+.app-update .update-pref { padding-top: 16px; border-top: 1px solid var(--line); }
+.app-update .app-github { justify-self: start; min-height: 24px; }
+.app-update progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.app-update summary { color: var(--ink-2); cursor: pointer; }
+.app-update .app-release-notes { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }

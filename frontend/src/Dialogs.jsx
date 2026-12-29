@@ -7,10 +7,11 @@ import {X, Star, GitBranch, RefreshCw, ArrowRight, CircleAlert, FolderOpen, Zap,
 import {B, IB, fmt, grade, ClaudeScore, PingFeedback, purityFromRisk, purityHint, purityTiers, pingHint, invertLimit, parseNodeName, RegionBadge} from './shared.jsx';
 import {Trend, TrendLegend} from './QualityTrend.jsx';
 import {useFailoverEntry} from './useFailoverEntry.js';
+import {AppUpdatePanel} from './AppUpdate.jsx';
 import './dialogs.css';
 
 const preferred = [['HK', '香港'], ['TW', '台湾'], ['JP', '日本'], ['SG', '新加坡'], ['US', '美国']];
-const settingsTabs = [['sources', '线路'], ['plan', '计划'], ['startup', '启动']];
+const settingsTabs = [['sources', '线路'], ['plan', '计划'], ['startup', '启动'], ['update', '更新']];
 const startupOptions = [
   ['off', '不开机自启'],
   ['window', '开机显示主窗口'],
@@ -40,7 +41,7 @@ function Diagnosis({record}) {
 export default function Dialogs({
   modal, setModal, state, api, refresh, notify, operate,
   onCheck, onPing, onLatency, onFavorite, onSwitch, controlFor, switching, onViewSource,
-  qualityById, qualityData
+  qualityById, qualityData, blockUpdate
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -93,7 +94,7 @@ export default function Dialogs({
     setMinPurity(invertLimit(state?.settings?.recommendation?.max_risk ?? 30));
     setRegions(state?.settings?.recommendation?.regions || []);
     setStartupMode(null); setStartupDraft(null); setStartupError('');
-    setSettingsTab('sources'); setEnabledDraft(null);
+    setSettingsTab(modal.kind === 'settings' && modal.tab === 'update' ? 'update' : 'sources'); setEnabledDraft(null);
     setAutomatic(!state?.settings?.paused);
     setTab(modal.tab || 'history');
     if (modal.kind === 'detail') { setHistory([]); setPingHistory([]); setHistoryError(''); setNodeQuality(null); }
@@ -519,6 +520,10 @@ export default function Dialogs({
         <p className="r-note">不选即不限地区。仅影响推荐，不隐藏收藏。</p>
       </>}
 
+      {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-update" aria-labelledby="settings-tab-update" hidden={settingsTab !== 'update'}>
+        {settingsTab === 'update' && <AppUpdatePanel state={state} refresh={refresh} unsaved={needsSave || blockUpdate}/>}
+      </div>}
+
       {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-startup" aria-labelledby="settings-tab-startup" hidden={settingsTab !== 'startup'}>
         {startupError ? <p className="production-error" role="alert">{startupError}</p> :
           startupMode === null ? <p className="r-note">读取中…</p> :
@@ -644,7 +649,7 @@ export default function Dialogs({
     {modal?.kind !== 'menu' && <div className="r-dialog-foot">
       {modal?.kind === 'filter'
         ? <B variant="ghost" isDisabled={!!busy} onClick={() => { setMinPurity(defaultPurity); setRegions([]); setPreference('balanced'); }}>重置</B>
-        : <span>{state?.version && modal?.kind === 'settings' ? `云鉴 v${state.version}` : ''}</span>}
+        : <span>{state?.version && modal?.kind === 'settings' ? `云鉴 V${state.version}` : ''}</span>}
       <B variant="primary" isDisabled={!!busy} isLoading={busy === 'save'}
         onClick={modal?.kind === 'filter' ? saveFilter : needsSave ? saveSettings : () => setModal(null)}>
         {(modal?.kind === 'filter' || needsSave) ? '保存' : '完成'}

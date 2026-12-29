@@ -9,6 +9,7 @@ import threading
 import time
 
 from catalog import PanelError
+from app_update import VERSION
 from clash_control import ClashControl
 from ai_failover import AIFailover
 from ai_switches import SwitchRecorder
@@ -454,7 +455,7 @@ class Service:
                                   'syncing': self.updating == profile['id'],
                                   'sync_queued': profile['id'] in batch_waiting or profile['id'] in self.refresh_queue,
                                   'checked_at': max((r['checked_at'] for r in records), default=None)})
-            return {'version': '0.3.68', 'profiles': profiles, 'profile_id': profile_id, 'nodes': public,
+            return {'version': VERSION, 'profiles': profiles, 'profile_id': profile_id, 'nodes': public,
                     'settings': dict(self.settings), 'recommendations': recommendations,
                     'favorites':favorite_nodes,
                     'ping0_jobs': self.ping0_bridge.recent(profile_id, favorites),

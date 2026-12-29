@@ -654,7 +654,7 @@
 
 /* 侧边栏底部的任务状态胶囊 */
 .cl-task-pill {
-  flex: 1;
+  flex: none;
   min-width: 0;
   height: 32px;
   padding: 0 10px;

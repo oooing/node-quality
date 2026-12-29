@@ -6,7 +6,15 @@
 
 ![云鉴界面，使用模拟数据](docs/screenshot.png)
 
-*截图中的线路与 IP 均为测试数据。当前源码版本为 0.3.68，更新内容见 [CHANGELOG.md](CHANGELOG.md)。*
+*截图中的线路与 IP 均为测试数据。当前源码版本为 0.9.0，更新内容见 [CHANGELOG.md](CHANGELOG.md)。*
+
+## 安装和更新
+
+从 [GitHub 正式发布页](https://github.com/oooing/node-quality/releases/latest) 下载 Windows x64 安装包。安装版左下角的 GitHub 入口打开项目主页，「设置 → 更新」可以查看发布记录、检查更新或关闭自动更新。
+
+默认在启动约 8 秒后检查，此后每 24 小时复查一次。只下载版本号更高的正式版，先核对云鉴的发布签名，再核对安装包大小和 SHA-256。校验通过后可以立即重启更新，或等退出云鉴时静默安装。最小化到托盘期间继续监控，不触发安装。下次启动会核对实际运行版本。
+
+更新只访问公开发布页及其附件，不上传订阅、线路、IP 或监控记录。更新不会改写 Clash 或 NAS 配置。开发版和隔离测试环境不自动更新。
 
 ## 从 RunDock 打开
 
@@ -222,7 +230,7 @@ Clash 每 60 秒通过所选线路检查一次 Google 的 204 测试地址，超
 
 ## 运行与构建
 
-构建后在本机生成安装包；构建命令不会自动发布 GitHub Release。
+构建后在本机生成安装包。以下命令不会自动发布 GitHub Release。
 
 需要 Windows 10/11 x64、Node.js 22+、npm、Python 3.13、Rust/MSVC 工具链、Visual Studio C++ Build Tools、Windows SDK、.NET Framework 4.x 和 WebView2。Windows 11 已实测。首次构建需要访问 npm、PyPI、crates.io 和 GitHub；检测和换用均不依赖 AI。
 
@@ -243,9 +251,15 @@ python scripts/fetch_engine.py
 
 `build.ps1` 在缺少前端依赖时执行 `npm --prefix frontend ci`，随后构建 React/Astryx 界面到 `ui/`，再打包 Python 后端和 Tauri 客户端。同时编译 `windows-helper/ClashSelect.cs` 并将 `clash-select.exe` 打包到后端目录。只调试换用组件时，可执行 `./scripts/build-clash-helper.ps1`。无需下载或编译 Clash 官方源码。
 
-安装包输出到 `product/云鉴_0.3.68_x64-setup.exe`。安装后从桌面或开始菜单打开，无需运行命令或记住 Web 地址。已缓存 Rust 和 npm 依赖时可用 `build.ps1 -Offline`。缺失的前端依赖使用 npm 离线缓存安装，Python 依赖和引擎仍须提前准备。
+安装包输出到 `product/云鉴_0.9.0_x64-setup.exe`。安装后从桌面或开始菜单打开，无需运行命令或记住 Web 地址。已缓存 Rust 和 npm 依赖时可用 `build.ps1 -Offline`。缺失的前端依赖使用 npm 离线缓存安装，Python 依赖和引擎仍须提前准备。
 
-安装器默认按用户安装，并可在缺少 WebView2 时下载运行时。本项目不提供商业签名证书。
+安装器默认按用户安装，并可在缺少 WebView2 时下载运行时。应用内签名校验独立于 Windows Authenticode，本项目不提供商业签名证书。
+
+### 发布维护
+
+发布者在持有签名密钥的 Windows 账户下安装 `requirements-dev.txt` 并运行 `.\build.ps1 -PrepareUpdate`。该命令只将本次安装包、签名清单 `Yunjian-update.json` 和 `SHA256SUMS.txt` 写入 `product/releases/v<版本号>/`。用同名标签创建草稿，上传这三个文件后再公开为最新正式版。标签、安装包与清单版本必须一致。
+
+签名私钥由当前用户的 Windows DPAPI 保护，保存在项目目录之外。切勿将私钥或账户凭据打包上传。独立分支首次建立自己的发布渠道时，可使用 `python scripts/sign_update.py --init-key` 建立密钥，并对应修改 `backend/app_update.py` 中的公钥与仓库地址。已有客户端只信任原公钥，不能直接更换。
 
 ## 首次使用
 

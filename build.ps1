@@ -1,4 +1,4 @@
-param([switch]$Offline)
+param([switch]$Offline, [switch]$PrepareUpdate)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if (-not (Test-Path -LiteralPath 'frontend/node_modules/.package-lock.json')) {
@@ -24,4 +24,10 @@ $cargoArgs = @('--locked')
 if ($Offline) { $cargoArgs += '--offline' }
 cargo tauri build -- @cargoArgs
 if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
-Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Copy-Item -Destination product -Force
+$config = Get-Content -Raw -Encoding UTF8 -LiteralPath 'src-tauri/tauri.conf.json' | ConvertFrom-Json
+$filename = '{0}_{1}_x64-setup.exe' -f $config.productName, $config.version
+Copy-Item -LiteralPath (Join-Path 'src-tauri/target/release/bundle/nsis' $filename) -Destination product -Force
+if ($PrepareUpdate) {
+    python scripts/sign_update.py
+    if ($LASTEXITCODE -ne 0) { throw 'Update signing failed' }
+}

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod tray;
+mod update;
 
 use std::{io::{BufRead, BufReader}, os::windows::{io::AsRawHandle, process::CommandExt}, process::{Child, Command, Stdio}, sync::Mutex};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
@@ -49,15 +50,22 @@ fn main() {
             command.args(["--data-dir"]).arg(&data).arg("--core").arg(resources.join("engine/mihomo.exe"))
                 .arg("--ui").arg(resources.join("ui")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(error_log).creation_flags(0x08000000);
             if std::env::var("NODEQUALITY_PAUSED").as_deref() == Ok("1") { command.arg("--paused"); }
+            let installed = !cfg!(debug_assertions)
+                && resources.join("uninstall.exe").is_file()
+                && std::env::var_os("NODEQUALITY_DATA_DIR").is_none()
+                && std::env::var_os("NODEQUALITY_PAUSED").is_none();
+            if installed { command.arg("--desktop-updates"); }
             let mut child = command.spawn()?;
             let job = match make_job(&child) { Ok(job) => job, Err(error) => { let _ = child.kill(); return Err(error.into()); } };
             let output = child.stdout.take().unwrap();
             let owned = OwnedProcesses { child: Mutex::new(child), job };
             let mut line = String::new();
-            BufReader::new(output).read_line(&mut line)?;
+            let mut output = BufReader::new(output);
+            output.read_line(&mut line)?;
             let ready: serde_json::Value = serde_json::from_str(&line).map_err(|_| std::io::Error::other("检测服务启动失败，请查看 NodeQuality/startup.log"))?;
             let url = ready["url"].as_str().ok_or_else(|| std::io::Error::other("检测服务未就绪"))?.parse()?;
             app.manage(owned);
+            if installed { update::listen(app, &data, output); }
             let tray_result = tray::install(app, data.join("close-mode.txt"));
             let start_hidden = tray_result.is_ok()
                 && std::env::args_os().any(|arg| arg == "--autostart")
@@ -68,15 +76,29 @@ fn main() {
                     let _ = writeln!(log, "系统托盘不可用，关闭窗口将退出云鉴。{error}");
                 }
             }
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).title("云鉴")
+            let title = format!("云鉴 V{}", app.package_info().version);
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url)).title(title)
                 .visible(!start_hidden).focused(!start_hidden)
                 .inner_size(1180.0, 800.0).min_inner_size(780.0, 520.0).build()?;
             Ok(())
         })
-        .run(tauri::generate_context!());
-    if let Err(error) = result {
-        let message: Vec<u16> = format!("云鉴启动失败：{error}\0").encode_utf16().collect();
-        let title: Vec<u16> = "云鉴\0".encode_utf16().collect();
-        unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => app.run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(updates) = handle.try_state::<update::Updates>() {
+                    if let Err(error) = updates.on_exit() {
+                        show_error(&format!("无法安装更新，请重新打开云鉴后重试。{error}"));
+                    }
+                }
+            }
+        }),
+        Err(error) => show_error(&format!("云鉴启动失败：{error}")),
     }
+}
+
+fn show_error(error: &str) {
+    let message: Vec<u16> = error.encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "云鉴\0".encode_utf16().collect();
+    unsafe { MessageBoxW(std::ptr::null_mut(), message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR); }
 }

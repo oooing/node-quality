@@ -16,11 +16,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from catalog import PanelError
 from service import Service
 import ai_nas
+import app_update
 import shadowrocket
 import startup
 
 
-def handler(service, token, ui):
+def handler(service, token, ui, updater=None):
     ui = Path(ui).resolve()
 
     class Handler(BaseHTTPRequestHandler):
@@ -82,7 +83,10 @@ def handler(service, token, ui):
                 return
             query = parse_qs(route.query)
             if route.path == '/api/state':
-                self.send(service.state(query.get('profile', [None])[0]))
+                state = service.state(query.get('profile', [None])[0])
+                state['app_update'] = updater.snapshot() if updater else None
+                state['desktop'] = bool(getattr(sys, 'frozen', False))
+                self.send(state)
             elif route.path == '/api/quality':
                 try:
                     days = int(query.get('days', ['7'])[0])
@@ -121,6 +125,16 @@ def handler(service, token, ui):
                 data = json.loads(self.rfile.read(size))
                 if not isinstance(data, dict):
                     raise PanelError('请求格式不正确。')
+                if self.path == '/api/app-update':
+                    action = data.get('action')
+                    if action in ('repository', 'releases') and getattr(sys, 'frozen', False):
+                        os.startfile(app_update.REPOSITORY if action == 'repository' else app_update.RELEASES)
+                        self.send({'ok': True})
+                    elif updater:
+                        self.send(updater.handle(data))
+                    else:
+                        raise PanelError('请在 Windows 安装版云鉴中更新。')
+                    return
                 if self.path == '/api/startup':
                     if data.get('action') == 'read':
                         mode = startup.preference()
@@ -223,16 +237,26 @@ def main():
     parser.add_argument('--ui', type=Path, required=True)
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--paused', action='store_true')
+    parser.add_argument('--desktop-updates', action='store_true')
     args = parser.parse_args()
     service = Service(args.data_dir, args.core, start=False)
     if args.paused:
         service.save_settings({'paused': True, 'quality': dict(service.quality.plan, enabled=False)})
     token = secrets.token_urlsafe(32)
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(service, token, args.ui))
+    updater = None
+    if args.desktop_updates and not args.paused and getattr(sys, 'frozen', False):
+        try:
+            updater = app_update.AppUpdate(args.data_dir, lambda command: print(command, flush=True))
+        except OSError:
+            print('无法读取应用更新目录，已跳过本次自动更新。', file=sys.stderr)
+    server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(service, token, args.ui, updater))
     server.daemon_threads = True
     service.thread = threading.Thread(target=service.run, daemon=True)
     service.thread.start()
     print(json.dumps({'url': f'http://127.0.0.1:{server.server_port}/#token={token}'}), flush=True)
+    if updater:
+        threading.Thread(target=updater.schedule, args=(service.stop_event,),
+                         name='app-update-schedule', daemon=True).start()
     def shutdown_on_stdin():
         sys.stdin.readline()
         service.close()

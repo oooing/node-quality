@@ -6,6 +6,7 @@ The application source is licensed under **GPL-3.0-only**, except where an inclu
 
 | Component | Use | License / source |
 | --- | --- | --- |
+| cryptography 46.0.5 | Ed25519 release manifest verification | [BSD-3-Clause](resources/licenses/cryptography-BSD.txt), [source](https://github.com/pyca/cryptography) |
 | v2fly/domain-list-community | Selected service-specific AI hostnames | [MIT](resources/licenses/v2fly-domain-list-community-LICENSE.txt), [source](https://github.com/v2fly/domain-list-community), [scope](docs/ai-domains.md) |
 | Astryx / Neutral 0.7.11 | React UI components and theme | MIT; [frontend license inventory](resources/licenses/frontend/README.md), [source](https://github.com/meta/astryx) |
 | React / React DOM 19.3.1 | UI runtime | MIT; [license](resources/licenses/frontend/react-LICENSE.txt), [source](https://github.com/facebook/react) |

@@ -12,6 +12,7 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'backend'))
 sys.path.insert(0, str(ROOT / 'tests'))
 from diagnostics import diagnosis
+import app_update
 from main import handler
 from service import Service
 from test_service import FakeDetector, FakeNetwork
@@ -119,7 +121,9 @@ def main():
         service.ping0_runner.query = lambda ip: {'status': 'ok', 'ip': ip, 'score': 6, 'label': '极度纯净'}
         service.ping0_runner.opener = lambda url: (_ for _ in ()).throw(AssertionError('Unexpected browser open'))
 
-        server = ThreadingHTTPServer(('127.0.0.1', 0), handler(service, 'fixture-token', ROOT / 'ui'))
+        commands = []
+        updater = app_update.AppUpdate(Path(temporary), commands.append)
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler(service, 'fixture-token', ROOT / 'ui', updater))
         server.daemon_threads = True
         threading.Thread(target=server.serve_forever, daemon=True).start()
         origin = f'http://127.0.0.1:{server.server_port}'
@@ -147,23 +151,28 @@ def main():
                 page.on('pageerror', lambda e: errors.append(str(e)))
 
                 page.goto(origin + '/#token=fixture-token')
-                # 1. 线路页与顶部使用中状态条
-                expect(page.locator('.cl-now-bar')).to_contain_text('新加坡 · 狮城专线 02')
+                # 1. 线路页、窗口标题与当前使用的线路
+                expect(page).to_have_title('云鉴 V' + service.state()['version'])
+                expect(page.locator('.r-sidebar > .r-nav:first-child')).to_be_visible()
+                expect(page.locator('.r-sidebar .r-brand, .r-sidebar img')).to_have_count(0)
+                expect(page.locator('.r-nav button').first).to_have_accessible_name('线路')
+                current = page.locator('.cl-group-chip')
+                expect(current).to_have_attribute('title', '当前选线：' + lines[1]['name'])
                 expect(page.locator('#candidates .r-card')).to_have_count(5)
                 assert not page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth')
                 page.screenshot(path=str(output / '01-lines.png'))
-                checks.append('lines view & active bar ok')
+                checks.append('window title, sidebar & selected line ok')
 
                 # 2. 点击首选卡换用，核验持久化调用
                 best_card = page.locator(f'.r-card[data-node="{lines[0]["id"]}"]')
                 best_card.locator('[data-action="switch"]').click()
                 expect(page.locator('#toast')).to_contain_text('已换用并保存')
-                expect(page.locator('.cl-now-bar')).to_contain_text('日本 · 东京原生 01')
+                expect(current).to_have_attribute('title', '当前选线：' + lines[0]['name'])
                 assert control.calls[-1][1] == lines[0]['id']
                 checks.append('one-click switch verified')
 
                 # 3. 点击卡片标题打开右侧检查器抽屉 + Ping0 补测 + 换算说明
-                page.locator(f'.r-card[data-node="{lines[0]["id"]}"] .cl-card-name').click()
+                best_card.get_by_role('heading').click()
                 insp = page.locator('.cl-inspector')
                 expect(insp).to_be_visible()
                 expect(insp).to_contain_text('日本 · 东京原生 01')
@@ -210,7 +219,9 @@ def main():
                 dlg.get_by_role('button', name='关闭').click()
                 checks.append('AI failover device cards & 141 domain search ok')
 
-                # 7. 设置三标签 + 任务中心
+                # 7. 设置与任务中心
+                expect(page.get_by_role('link', name='GitHub', exact=True)).to_have_attribute(
+                    'href', app_update.REPOSITORY)
                 page.get_by_role('button', name='设置', exact=True).click()
                 set_dlg = page.get_by_role('dialog')
                 expect(set_dlg).to_be_visible()
@@ -225,6 +236,33 @@ def main():
                 task_dlg.get_by_role('button', name='标记已读').click()
                 expect(task_dlg).to_have_count(0)
                 checks.append('settings & tasks dialogs ok')
+
+                # 8. 用模拟发布信息验证更新按钮、进度、就绪和取消，不访问 GitHub。
+                page.get_by_role('button', name='设置', exact=True).click()
+                set_dlg.get_by_role('tab', name='更新', exact=True).click()
+                option = set_dlg.get_by_role('switch', name='自动更新')
+                expect(option).to_be_checked()
+                expect(set_dlg.get_by_role('link', name='发布记录')).to_have_attribute(
+                    'href', app_update.RELEASES)
+                with patch.object(app_update, 'latest', return_value={'version': app_update.VERSION}):
+                    set_dlg.get_by_role('button', name='检查更新').click()
+                    expect(set_dlg).to_contain_text('已是最新版本')
+                page.screenshot(path=str(output / '06-update.png'))
+                set_dlg.get_by_role('button', name='完成').click()
+                updater.update(phase='downloading', version='1.2.3', downloaded=37, size=100)
+                notice = page.locator('.update-notice')
+                expect(notice).to_contain_text('37%')
+                notice.click()
+                expect(set_dlg.get_by_role('tab', name='更新', exact=True)).to_have_attribute('aria-selected', 'true')
+                expect(set_dlg.get_by_role('progressbar')).to_have_attribute('value', '37')
+                updater.update(phase='ready', downloaded=100, notes='测试版本说明')
+                expect(set_dlg.get_by_role('button', name='立即更新并重启')).to_be_enabled()
+                page.screenshot(path=str(output / '07-update-ready.png'))
+                option.click()
+                expect(option).not_to_be_checked()
+                expect(set_dlg.get_by_role('button', name='下载更新')).to_be_visible()
+                assert commands == ['cancel']
+                checks.append('GitHub link, check, progress, deferred install & opt-out ok')
 
                 assert not errors, f'Unexpected browser errors: {errors}'
                 browser.close()

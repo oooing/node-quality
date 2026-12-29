@@ -5,6 +5,7 @@ import {Trend} from './QualityTrend.jsx';
 import AIFailover from './AIFailover.jsx';
 import {ShadowrocketLink} from './Shadowrocket.jsx';
 import Tasks from './Tasks.jsx';
+import {GitHubLink, UpdateNotice} from './AppUpdate.jsx';
 import Dialogs from './Dialogs.jsx';
 import {
   CardMetricsDialog, loadCardMetrics, saveCardMetrics, resolveCardMetric
@@ -144,6 +145,9 @@ function LineCard({
 
 export default function App() {
   const [state, setState] = useState(null);
+  useEffect(() => {
+    if (state?.version) document.title = `云鉴 V${state.version}`;
+  }, [state?.version]);
   const [profile, setProfile] = useState(null);
   const [error, setError] = useState('');
   const [receivedAt, setReceivedAt] = useState(Date.now());
@@ -476,8 +480,6 @@ export default function App() {
 
   return <div className="r-app production-app">
     <aside className="r-sidebar">
-      <div className="r-brand"><img src="/logo.png" width="26" height="26" alt=""/><span>云鉴</span></div>
-
       <nav className="r-nav" aria-label="主导航">
         <B label="线路" variant="ghost" icon={Layers} aria-current={view === 'lines' ? 'page' : undefined} onClick={() => navigate('lines')}>线路</B>
         <B label="收藏" variant="ghost" icon={Star} aria-current={view === 'favorites' ? 'page' : undefined} onClick={() => navigate('favorites')}>
@@ -509,7 +511,11 @@ export default function App() {
           pendingRequest={pending.has('/api/clear-queue:')}
           onClear={() => operate('/api/clear-queue', {}, '已清空排队，当前检测会完成')}
           onViewSource={viewSource}/>
-        <IB label="设置" icon={Settings} onClick={() => setModal({kind: 'settings'})}/>
+        <UpdateNotice update={state.app_update} open={() => setModal({kind: 'settings', tab: 'update'})}/>
+        <div className="sidebar-links">
+          <B variant="ghost" icon={Settings} onClick={() => setModal({kind: 'settings'})}>设置</B>
+          <GitHubLink desktop={state.desktop}/>
+        </div>
       </div>
     </aside>
 
@@ -640,6 +646,7 @@ export default function App() {
         onLatency={onLatency} onFavorite={onFavorite} onSwitch={onSwitch}
         controlFor={controlFor} switching={switching} onViewSource={viewSource}
         qualityById={qualityById} qualityData={qualityData}
+        blockUpdate={editingOrder || !!switching || pending.size > 0}
       />
     )}
 
