@@ -11,11 +11,92 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from catalog import PanelError
 from quality import DEFAULT_PLAN, DAY, REQUEST_BYTES, normalize_plan, interval, summarize, sample_result
+from quality import subscription_ranking
 from quality_probe import heartbeat, measurements
 from recommendations import rank_nodes
 from service import Service
 from test_review_policy import node, success
 from test_service import FakeNetwork, proxy
+
+
+class SubscriptionRankingTests(unittest.TestCase):
+    def test_independent_node_scores_different_ranks_and_coverage(self):
+        def line(profile, quality, purity, overall, *, review=False, monitored=True):
+            return {
+                'profile_id': profile, 'minutes': 30 if monitored else None,
+                'stats': {'score': quality, 'rate': 95, 'first': 80},
+                'rating': {'purity': purity, 'overall': overall, 'review': review},
+            }
+
+        rows = [
+            line('a', 96, 0, 32),
+            line('a', 90, 90, None, review=True),  # recently down
+            line('a', None, 30, None),  # enough for purity only
+            line('b', 78, 99, 92, review=True),
+            line('b', 60, 90, 80),
+            line('c', 24, 100, 74),
+            line('c', 0, None, None),
+            line('d', 100, 100, 100, monitored=False),
+        ]
+        result = subscription_ranking({name: name for name in 'abcd'}, rows)
+        self.assertEqual([row['name'] for row in result], list('abcd'))
+        a, b, c, d = (row['metrics'] for row in result)
+        self.assertEqual((a['quality']['scored'], a['purity']['scored']), (2, 3))
+        self.assertEqual([a[k]['score'] for k in ('quality', 'purity', 'overall')], [93, 40, 57.7])
+        self.assertEqual([a[k]['rank'] for k in ('quality', 'purity', 'overall')], [1, 3, 3])
+        self.assertEqual((a['purity']['review'], a['overall']['review']), (1, 1))
+        self.assertEqual((b['overall']['rank'], b['overall']['score'], b['overall']['high']), (1, 86, 2))
+        self.assertEqual((b['purity']['rank'], b['purity']['score'], b['overall']['review']), (2, 94.5, 1))
+        self.assertEqual((c['purity']['rank'], c['overall']['rank'], c['quality']['score']), (1, 2, 12))
+        self.assertTrue(all(v['score'] is None and v['rank'] is None for v in d.values()))
+
+    def test_overall_uses_rounded_columns_even_when_all_nodes_are_down(self):
+        rows = [
+            {'profile_id': 'a', 'minutes': 30, 'stats': {'score': quality, 'rate': 0, 'first': 0},
+             'rating': {'purity': purity, 'overall': None}}
+            for quality, purity in [(50, 40), (50, 40), (51, 41)]
+        ]
+
+        def scores():
+            return subscription_ranking({'a': 'A'}, rows)[0]['metrics']
+
+        # The unrounded column means would give 43.7.
+        result = scores()
+        self.assertEqual([result[k]['score'] for k in ('quality', 'purity', 'overall')], [50.3, 40.3, 43.6])
+        self.assertEqual(result['overall']['rank'], 1)
+        rows[0]['rating'] = rows[1]['rating'] = None
+        self.assertEqual(scores()['overall']['score'], 44.1)
+        self.assertIsNone(scores()['overall']['rank'])
+        rows[2]['rating'] = None
+        self.assertIsNone(scores()['overall']['score'])
+
+    def test_equal_weights_distinct_sources_missing_results_and_zeros(self):
+        profiles = {'a': '同名订阅', 'b': '同名订阅', 'c': '空订阅'}
+        rows = [
+            {'profile_id': 'a', 'minutes': 5, 'stats': {'score': 100, 'samples': 300, 'rate': 100, 'first': 98}},
+            {'profile_id': 'a', 'minutes': 60, 'stats': {'score': 0, 'samples': 6, 'rate': 0, 'first': 0}},
+            {'profile_id': 'a', 'minutes': 10, 'stats': {'score': None}},
+            {'profile_id': 'a', 'minutes': None, 'stats': {'score': 99}},
+            {'profile_id': 'b', 'minutes': 30, 'stats': {'score': 80, 'rate': 98, 'first': 95}},
+            {'profile_id': 'deleted', 'minutes': 10, 'stats': {'score': 100}},
+        ]
+        b, a, c = subscription_ranking(profiles, rows)
+        self.assertEqual((b['profile_id'], b['rank'], b['high']), ('b', 1, 1))
+        self.assertEqual((a['rank'], a['score'], a['points']), (2, 50, 100))
+        self.assertEqual((a['rate'], a['first'], a['high']), (50, 49, 1))
+        self.assertEqual((a['nodes'], a['monitored'], a['scored']), (4, 3, 2))
+        self.assertIsNone(c['rank'])
+        self.assertIsNone(c['score'])
+        self.assertEqual(subscription_ranking({}, []), [])
+
+    def test_ties_and_insufficient_coverage_never_beat_representative_scores(self):
+        groups = {'a': [60, 61, 61], 'b': [61, 61, 60], 'c': [0], 'd': [100, None, None], 'e': [None]}
+        rows = [{'profile_id': key, 'minutes': 30,
+                 'stats': None if score is None else {'score': score, 'rate': score, 'first': score}}
+                for key, scores in groups.items() for score in scores]
+        result = subscription_ranking({key: key for key in groups}, rows)
+        self.assertEqual([r['score'] for r in result], [60.7, 60.7, 0, 100, None])
+        self.assertEqual([r['rank'] for r in result], [1, 1, 3, None, None])
 
 
 class TrendTests(unittest.TestCase):
@@ -76,23 +157,33 @@ class QualityTests(unittest.TestCase):
         def rating():
             return self.monitor.overview(1)['rows'][0]['rating']
 
+        def subscription():
+            return self.monitor.overview(1)['subscriptions'][0]['metrics']
+
         self.assertIsNone(rating())
         record = dict(success(score=12), fingerprint=self.node['fingerprint'])
         self.service.store.add(self.node, record)
         self.assertEqual(rating()['purity'], 88)
+        self.assertEqual(subscription()['purity']['score'], 88)
+        self.assertIsNone(subscription()['quality']['score'])
+        self.assertIsNone(subscription()['overall']['score'])
         self.assertIsNone(rating()['overall'])
         now = time.time()
         for i in range(7):
             self.monitor.save(self.node, {'status':'up', 'first':True, 'ms':50, 'note':''},
                               now - (7-i)*600, 5)
         self.assertEqual(rating()['overall'], 92)
+        self.assertEqual(subscription()['overall']['score'], 92)
         self.monitor.save(self.node, {'status':'down', 'note':'timeout'}, now, 5)
         self.assertIsNone(rating()['overall'])
+        metrics = subscription()
+        self.assertEqual(metrics['overall']['score'], round((metrics['quality']['score'] + 2 * 88) / 3, 1))
         self.assertEqual(rating()['purity'], 88)
         changed = dict(success(hours=.5), fingerprint=self.node['fingerprint'], status='error',
                        observed_ip='203.0.113.99', connectivity={'status':'ok'})
         self.service.store.add(self.node, changed)
         self.assertIsNone(rating())
+        self.assertIsNone(subscription()['purity']['score'])
         self.service.store.add(self.node, dict(changed, checked_at=success(hours=.1)['checked_at'],
                                                observed_ip=None, connectivity={'status':'timeout'}))
         self.assertIsNone(rating())
@@ -358,4 +449,3 @@ class QualityTests(unittest.TestCase):
         self.assertNotIn('ip',result)
         self.assertIn('extra_error',result)
         self.assertEqual(client.get.call_count,2)
-

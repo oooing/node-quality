@@ -85,6 +85,9 @@ def restore(service, old, new, matches):
         db.execute('BEGIN IMMEDIATE')
         for key, node in matches.items():
             move_history(db, key, node)
+        # A verified profile replacement carries its logical quality history,
+        # including previous endpoint versions and temporarily absent nodes.
+        db.execute('UPDATE quality_samples SET profile=? WHERE profile=?', (new['id'], old['id']))
         db.execute('UPDATE task_events SET profile_id=? WHERE profile_id=?', (new['id'], old['id']))
         timers = {k: json.loads(v) for k, v in db.execute('SELECT node,payload FROM quality_timers')}
     quality.timers = timers

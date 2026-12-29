@@ -1,16 +1,21 @@
-import React, {useState, useEffect, useRef, useCallback} from 'react';
-import {Card} from '@astryxdesign/core/Card';
+import React, {useState, useEffect, useRef, useCallback, useMemo} from 'react';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import Quality from './Quality.jsx';
+import {Trend} from './QualityTrend.jsx';
 import AIFailover from './AIFailover.jsx';
 import {ShadowrocketLink} from './Shadowrocket.jsx';
 import Tasks from './Tasks.jsx';
 import Dialogs from './Dialogs.jsx';
 import {
+  CardMetricsDialog, loadCardMetrics, saveCardMetrics, resolveCardMetric
+} from './CardMetrics.jsx';
+import {
   Activity, GitBranch, Layers, Search, Star, Folder, RefreshCw, Settings, QrCode,
-  SlidersHorizontal, ChevronDown, ChevronRight, X, Check, Radio, Plus, WifiOff
+  SlidersHorizontal, ChevronDown, ChevronRight, X, Check, Radio, Plus, WifiOff, LayoutGrid
 } from 'lucide-react';
-import {B, IB, fmt, grade, ClaudeScore, PingAction, PingFeedback, purityFromRisk, invertLimit} from './shared.jsx';
+import {
+  B, IB, PingFeedback, invertLimit, parseNodeName, RegionBadge
+} from './shared.jsx';
 import {api} from './api.js';
 
 function pendingIds(state) {
@@ -21,9 +26,10 @@ function connection(n) { return n.latency?.connectivity || n.last_attempt?.conne
 function latestJob(s, n) { return s.ping0_jobs?.filter(j => j.node_id === n.id && j.ip === n.latest?.ip).at(-1); }
 
 function LineCard({
-  node: n, best, state, selected, canSwitch, clashUnsynced, switching,
-  showSource, onFavorite, onDetail, onCheck, onLatency, onSwitch, onMenu,
-  onPing, onAddFailover, pingPending, failoverBusy, refresh, isInspected
+  node: n, best, state, selected, canSwitch, switching,
+  qRow, qualityData, cardMetrics, onConfigureMetrics,
+  onFavorite, onDetail, onCheck, onSwitch, onMenu,
+  onAddFailover, failoverBusy, refresh, isInspected
 }) {
   const pending = pendingIds(state);
   const active = state.activity.active_id === n.id;
@@ -35,41 +41,15 @@ function LineCard({
   const error = failure?.status === 'error'
     ? (failure.diagnosis?.message || failure.error || '检测未完成')
     : n.missing ? '线路已移除' : n.unsupported || '';
-  const ip = n.rating_state === 'ip_changed' ? (n.observed_ip || attempt?.observed_ip) : n.latest?.ip;
-  const latency = queued ? '测速中' : conn?.status === 'timeout' ? '超时' : n.latency?.status === 'error' ? '失败' : conn?.status === 'ok' ? `${conn.delay_ms}ms` : '测速';
   const job = latestJob(state, n);
-  const purity = n.rating_state === 'ip_changed' || n.rating_state === 'connection_failed' ? null : purityFromRisk(n.latest?.score);
-  const tier = grade(purity);
-  const scoreTone = purity == null ? '' : purity < 60 ? 'bad' : purity < 75 ? 'caution' : '';
-
-  // 左下角唯一短状态（去重、不堆砌）
-  let statusNode;
-  if (selected) {
-    statusNode = <span className="cl-status-tag using"><span className="cl-dot blue"/>使用中</span>;
-  } else if (best) {
-    statusNode = <span className="cl-status-tag best"><span className="cl-dot"/>首选</span>;
-  } else if (error) {
-    statusNode = <span className="cl-status-tag bad">{failure?.status === 'error' ? '检测异常' : error}</span>;
-  } else if (n.ip_alert) {
-    statusNode = <button type="button" className="cl-fact-btn cl-fact-warn" onClick={e => { e.stopPropagation(); onDetail(n, 'changes'); }}>出口 IP 已变</button>;
-  } else if (n.rating_state === 'score_pending') {
-    statusNode = <span className="cl-status-tag warn">评分待更新</span>;
-  } else if (n.rating_state === 'review') {
-    statusNode = <span className="cl-status-tag warn">待复查</span>;
-  } else if (n.rating_state === 'ip_changed') {
-    statusNode = <span className="cl-status-tag warn">新 IP 待评分</span>;
-  } else if (clashUnsynced) {
-    statusNode = <span className="cl-status-tag warn">Clash 未同步</span>;
-  } else if (active) {
-    statusNode = <span className="cl-status-tag using">正在检测…</span>;
-  } else if (queued) {
-    statusNode = <span className="cl-status-tag">排队中</span>;
-  } else {
-    statusNode = <span className="cl-status-tag">{showSource ? n.profile_name : (tier?.label || (n.config_changed ? '配置已变' : '未检测'))}</span>;
-  }
+  const {cc, title} = parseNodeName(n.name);
+  const qStats = qRow?.stats;
+  const hasTrend = Boolean(qualityData && qStats && (qRow?.minutes || qStats.samples > 0 || qStats.last));
+  const showIpSummary = !cardMetrics.includes('ip_changes') && qStats && qStats.comparisons > 0;
+  const resolved = cardMetrics.map(id => ({id, ...resolveCardMetric(id, {node: n, qRow, conn, queued})}));
 
   return <article
-    className={`r-card ${best ? 'r-best' : ''} ${selected ? 'r-current' : ''} ${active ? 'checking' : ''} ${isInspected ? 'is-selected' : ''}`}
+    className={`r-card cl-card-b ${best ? 'r-best' : ''} ${selected ? 'r-current' : ''} ${active ? 'checking' : ''} ${isInspected ? 'is-selected' : ''}`}
     data-node={n.id}
     data-line={n.id}
     tabIndex={0}
@@ -81,56 +61,19 @@ function LineCard({
       if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); onDetail(n, 'history'); }
     }}
   >
-    <div className="cl-card-top">
-      <div className="cl-card-identity">
-        <h3 className="cl-card-name" title={n.name}>
-          {n.name}
-          {n.favorite && <span className="cl-fav-mark" aria-label="已收藏"><Star size={12} fill="currentColor"/></span>}
+    <div className="cl-b-head">
+      <div className="cl-b-id">
+        <RegionBadge cc={cc}/>
+        <h3 className="cl-b-name" title={n.name}>
+          <span>{title}</span>
+          {n.favorite && <span className="cl-fav-mark" aria-label="已收藏"><Star size={11} fill="currentColor"/></span>}
         </h3>
-        <div className="cl-card-ip">{ip || '尚未取得出口 IP'}</div>
+        {selected && <span className="cl-b-pill is-using">使用中</span>}
+        {!selected && best && <span className="cl-b-pill is-best">首选</span>}
+        {active && <span className="cl-b-pill is-using">检测中</span>}
       </div>
-      <button type="button" className="cl-card-score"
-        aria-label={`纯净度 ${purity ?? '未评分'}，查看评分说明`}
-        onClick={e => { e.stopPropagation(); onDetail(n, 'risk'); }}>
-        <span className={`cl-score-num ${scoreTone}`}>{purity ?? '—'}</span>
-        <span className="cl-score-sub">{n.rating_state === 'connection_failed' ? '异常' : '纯净度'}</span>
-      </button>
-    </div>
 
-    <div className="cl-card-facts">
-      {error ? (
-        <button type="button" className="cl-fact-btn cl-fact-bad" onClick={e => { e.stopPropagation(); onDetail(n, 'history'); }}>
-          {error}
-        </button>
-      ) : (
-        <>
-          <button type="button" className="cl-fact-btn" aria-label={`复测延迟 ${n.name}`}
-            disabled={queued || !canDetect(n)} onClick={e => { e.stopPropagation(); onLatency(n); }} title="点击仅复测延迟">
-            {latency}
-          </button>
-          {attempt?.claude_trust && <>
-            <span className="cl-fact-sep">·</span>
-            <ClaudeScore compact result={attempt.claude_trust}/>
-          </>}
-          {n.latest?.ip && n.rating_state !== 'ip_changed' && <>
-            <span className="cl-fact-sep">·</span>
-            <PingAction node={n} job={job} pending={pingPending} onPing={onPing}/>
-          </>}
-          {n.quality?.fresh && (n.quality.status === 'down' || n.quality.score != null) && <>
-            <span className="cl-fact-sep">·</span>
-            <span className={n.quality.status === 'down' ? 'cl-fact-bad' : ''} title="近 7 天监控质量">
-              {n.quality.status === 'down' ? '监控未连通' : `质量 ${n.quality.score}`}
-            </span>
-          </>}
-        </>
-      )}
-    </div>
-
-    {job && n.rating_state !== 'ip_changed' && <PingFeedback key={job.job_id} job={job} onSaved={refresh}/>}
-
-    <div className="r-card-foot">
-      {statusNode}
-      <div className="cl-foot-actions" onClick={e => e.stopPropagation()}>
+      <div className="cl-b-ops" onClick={e => e.stopPropagation()}>
         <div className="cl-hover-tools">
           <IB label={`${n.favorite ? '取消收藏' : '收藏'} ${n.name}`} icon={Star}
             aria-pressed={!!n.favorite} className={n.favorite ? 'is-favorite' : ''}
@@ -141,14 +84,60 @@ function LineCard({
           {canDetect(n) && <IB label={`加入 AI 主备 ${n.name}`} icon={GitBranch}
             isDisabled={failoverBusy} onClick={() => onAddFailover(n)}/>}
         </div>
-        {!selected && (
+        {selected ? (
+          <span className="cl-b-using-text">当前</span>
+        ) : canSwitch && canDetect(n) ? (
           <button type="button" className="cl-use-btn" data-action="switch"
-            disabled={!canSwitch || !!switching || !canDetect(n)}
-            onClick={() => onSwitch(n)}>
+            disabled={!!switching} onClick={() => onSwitch(n)}>
             {switching === n.id ? '换用中…' : '换用'}
           </button>
-        )}
+        ) : null}
       </div>
+    </div>
+
+    {error ? (
+      <div className="cl-b-error" onClick={e => { e.stopPropagation(); onDetail(n, 'history'); }}>
+        {error}
+      </div>
+    ) : (
+      <div className="cl-b-kpis-wrap">
+        <div className="cl-b-kpis"
+          style={{gridTemplateColumns: `repeat(${resolved.length}, minmax(0, 1fr))`}}>
+          {resolved.map(m => (
+            <span key={m.id} className="cl-b-kpi">
+              <span className="cl-b-kpi-label">{m.label}</span>
+              <strong className={`cl-b-kpi-val ${m.tone ? 'is-' + m.tone : ''}`}>{m.value}</strong>
+            </span>
+          ))}
+        </div>
+        <button type="button" className="cl-kpi-config-btn"
+          aria-label="自定义卡片指标" title={`自定义显示指标（当前 ${resolved.length} 列）`}
+          onClick={e => { e.stopPropagation(); onConfigureMetrics(); }}>
+          <LayoutGrid size={12}/>
+        </button>
+      </div>
+    )}
+
+    {job && n.rating_state !== 'ip_changed' && <PingFeedback key={job.job_id} job={job} onSaved={refresh}/>}
+
+    <div className="cl-b-bar-foot">
+      {hasTrend ? (
+        <>
+          <Trend stats={qStats} days={7} data={qualityData} className="cl-card-trend" stopClick/>
+          {showIpSummary && (
+            <button type="button"
+              className={`cl-b-ip ${qStats.changes === 0 ? 'is-stable' : ''}`}
+              title="查看出口 IP 变化历史"
+              onClick={e => { e.stopPropagation(); onDetail(n, 'changes'); }}>
+              {qStats.changes === 0 ? 'IP 稳定' : `IP 变 ${qStats.changes}`}
+            </button>
+          )}
+        </>
+      ) : (
+        <span className="cl-b-no-monitor">
+          {n.ip_alert ? '出口 IP 已变 · 未开启长期监控' : '未开启长期监控 · 点击查看详情'}
+        </span>
+      )}
     </div>
   </article>;
 }
@@ -174,6 +163,35 @@ export default function App() {
   const [controls, setControls] = useState({});
   const [groups, setGroups] = useState({});
   const [switching, setSwitching] = useState(null);
+  const [cardMetrics, setCardMetrics] = useState(loadCardMetrics);
+  const [qualityData, setQualityData] = useState(null);
+
+  const updateCardMetrics = useCallback(next => {
+    setCardMetrics(next);
+    saveCardMetrics(next);
+  }, []);
+
+  useEffect(() => {
+    if (view !== 'lines' && view !== 'favorites') return;
+    let alive = true, loading = false;
+    async function loadQuality() {
+      if (loading) return;
+      loading = true;
+      try {
+        const q = await api('/api/quality?days=7&all=1', undefined, {signal: AbortSignal.timeout(10000)});
+        if (alive) setQualityData(q);
+      } catch { /* 监控拉取失败不影响主列表 */ }
+      finally { loading = false; }
+    }
+    loadQuality();
+    const timer = setInterval(loadQuality, 6000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [view]);
+
+  const qualityById = useMemo(
+    () => new Map((qualityData?.rows || []).map(r => [r.id, r])),
+    [qualityData]
+  );
 
   const loader = useRef(null);
   const controlLoader = useRef(null);
@@ -436,6 +454,10 @@ export default function App() {
       canSwitch: eligible,
       clashUnsynced: c?.available && !c.switchable_ids?.includes(n.id),
       switching, showSource,
+      qRow: qualityById.get(n.id),
+      qualityData,
+      cardMetrics,
+      onConfigureMetrics: () => setModal({kind: 'card-metrics'}),
       isInspected: modal?.kind === 'detail' && modal.id === n.id,
       onFavorite, onCheck, onLatency, onSwitch, onPing, onAddFailover, refresh,
       pingPending: pending.has('ping:' + n.id),
@@ -451,9 +473,6 @@ export default function App() {
   const purityShort = conditions.max_risk === 100 ? '不限' : `≥${invertLimit(conditions.max_risk)}`;
   const prefShort = {stability: '稳定', purity: '纯净', balanced: '综合'}[conditions.preference] || '综合';
   const ruleChip = `${purityShort} · ${regionNames.length ? regionNames.join('/') : '全部'} · ${prefShort}`;
-
-  const activeConn = activeUsingNode ? connection(activeUsingNode) : null;
-  const activePurity = activeUsingNode ? purityFromRisk(activeUsingNode.latest?.score) : null;
 
   return <div className="r-app production-app">
     <aside className="r-sidebar">
@@ -530,38 +549,6 @@ export default function App() {
               <B variant="primary" icon={Plus} onClick={() => setModal({kind: 'settings'})}>添加列表</B>
             </div>
           ) : <>
-            {/* 顶部极简单行「当前使用中」状态条（常驻可见分组选择，不再藏在其他线路里） */}
-            {view === 'lines' && clashControl && (
-              <section className="cl-now-bar" aria-label="当前代理状态">
-                <div className="cl-now-left">
-                  <span className={`cl-dot ${activeGroup?.selected ? 'blue' : ''}`}/>
-                  <span className="cl-now-name">{activeGroup?.selected || (clashControl.can_switch ? '未选线' : '独立检测模式')}</span>
-                  {activeUsingNode?.latest?.ip && <span className="cl-now-meta">{activeUsingNode.latest.ip}</span>}
-                  {activePurity != null && <span className="cl-now-label">纯净度 {activePurity}</span>}
-                  {activeUsingNode && (
-                    <button type="button" className="cl-now-delay" disabled={!canDetect(activeUsingNode)}
-                      title="点击复测当前延迟" onClick={() => onLatency(activeUsingNode)}>
-                      {activeConn?.status === 'ok' ? `${activeConn.delay_ms} ms` : '测延迟'}
-                    </button>
-                  )}
-                  {!clashControl.can_switch && clashControl.reason && <span className="cl-now-label">{clashControl.reason}</span>}
-                </div>
-                <div className="cl-now-right">
-                  {clashControl.groups?.length > 0 && (
-                    <select className="cl-select-clean" aria-label="选择要更换线路的分组"
-                      value={groups[state.profile_id] || ''} disabled={!!switching}
-                      onChange={e => {
-                        setGroups(g => ({...g, [state.profile_id]: e.target.value}));
-                        localStorage.setItem('clash-group:' + state.profile_id, e.target.value);
-                      }}>
-                      {clashControl.groups.map(g => <option key={g.name}>{g.name}</option>)}
-                    </select>
-                  )}
-                  <IB label="刷新分组" icon={RefreshCw} onClick={() => controlLoader.current?.()}/>
-                </div>
-              </section>
-            )}
-
             {view === 'lines' && (
               <div className="r-section-head">
                 <div className="production-recommendation-head">
@@ -569,6 +556,23 @@ export default function App() {
                   {bestNote && <span className="cl-status-tag warn">{bestNote}</span>}
                 </div>
                 <div className="cl-filter-chips">
+                  {clashControl?.can_switch && clashControl.groups?.length > 0 && (
+                    <span className="cl-group-chip" title={activeGroup?.selected ? `当前选线：${activeGroup.selected}` : '选择要换用线路的 Clash 分组'}>
+                      <span className={`cl-dot ${activeGroup?.selected ? 'blue' : ''}`}/>
+                      <select className="cl-group-select" aria-label="选择要更换线路的分组"
+                        value={groups[state.profile_id] || ''} disabled={!!switching}
+                        onChange={e => {
+                          setGroups(g => ({...g, [state.profile_id]: e.target.value}));
+                          localStorage.setItem('clash-group:' + state.profile_id, e.target.value);
+                        }}>
+                        {clashControl.groups.map(g => <option key={g.name}>{g.name}</option>)}
+                      </select>
+                      <button type="button" className="cl-group-refresh" aria-label="刷新分组" title="刷新分组"
+                        onClick={() => controlLoader.current?.()}>
+                        <RefreshCw size={12}/>
+                      </button>
+                    </span>
+                  )}
                   {changes.length > 0 && (
                     <button type="button" className="cl-link-chip is-warn" onClick={() => setModal({kind: 'changes'})}>
                       <Radio size={12}/>{changes.length} 条 IP 变
@@ -584,7 +588,7 @@ export default function App() {
             {view === 'favorites' ? (
               <div id="favorites-grid">
                 {changes.length > 0 && (
-                  <div style={{marginBottom: 14}}>
+                  <div className="cl-fav-toolbar">
                     <button type="button" className="cl-link-chip is-warn" onClick={() => setModal({kind: 'changes'})}>
                       <Radio size={12}/>{changes.length} 条 IP 变
                     </button>
@@ -627,12 +631,15 @@ export default function App() {
 
     {modal?.kind === 'mobile-link' ? (
       <ShadowrocketLink close={() => setModal(null)} onManage={() => navigate('failover')}/>
+    ) : modal?.kind === 'card-metrics' ? (
+      <CardMetricsDialog metrics={cardMetrics} onChange={updateCardMetrics} onClose={() => setModal(null)}/>
     ) : (
       <Dialogs
         modal={modal} setModal={setModal} state={state} api={api} refresh={refresh}
         notify={notify} operate={operate} onCheck={onCheck} onPing={onPing}
         onLatency={onLatency} onFavorite={onFavorite} onSwitch={onSwitch}
         controlFor={controlFor} switching={switching} onViewSource={viewSource}
+        qualityById={qualityById} qualityData={qualityData}
       />
     )}
 

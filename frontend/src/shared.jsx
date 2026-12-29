@@ -14,14 +14,62 @@ export function B({children, icon: Icon, size = 'sm', ...props}) {
   </Button>;
 }
 
-export function IB({label, icon: Icon, ...props}) {
+export function IB({label, icon: Icon, className, ...props}) {
   return <Button label={label} isIconOnly size="sm" variant="ghost"
+    className={['cl-icon-btn', className].filter(Boolean).join(' ')}
     icon={<Icon size={15} strokeWidth={1.8}/>} {...props}/>;
 }
 
 export function Toggle({checked, disabled, label, onChange}) {
   return <button type="button" role="switch" aria-checked={!!checked} aria-label={label}
     disabled={disabled} className="cl-toggle" onClick={() => onChange(!checked)}/>;
+}
+
+const REGION_HINTS = [
+  [/香港|\bHK\b|Hong\s*Kong/i, 'HK'],
+  [/台湾|台灣|\bTW\b|Taiwan|Taipei/i, 'TW'],
+  [/日本|\bJP\b|Japan|Tokyo|Osaka/i, 'JP'],
+  [/新加坡|狮城|\bSG\b|Singapore/i, 'SG'],
+  [/美国|美國|\bUS\b|United\s*States|Los\s*Angeles|San\s*Jose|Silicon|Seattle/i, 'US'],
+  [/韩国|韓國|\bKR\b|Korea|Seoul/i, 'KR'],
+  [/印度|\bIN\b|India|Mumbai/i, 'IN'],
+  [/马来|馬來|\bMY\b|Malaysia/i, 'MY'],
+  [/印尼|\bID\b|Indonesia|Jakarta/i, 'ID'],
+  [/越南|\bVN\b|Vietnam/i, 'VN'],
+  [/英国|英國|\bGB\b|\bUK\b|London/i, 'GB'],
+  [/德国|德國|\bDE\b|Germany|Frankfurt/i, 'DE'],
+  [/法国|法國|\bFR\b|France|Paris/i, 'FR'],
+  [/荷兰|荷蘭|\bNL\b|Netherlands/i, 'NL'],
+  [/加拿大|\bCA\b|Canada/i, 'CA'],
+  [/澳洲|澳大利亚|\bAU\b|Australia|Sydney/i, 'AU'],
+  [/土耳其|\bTR\b|Turkey/i, 'TR'],
+  [/俄罗斯|俄羅斯|\bRU\b|Russia/i, 'RU'],
+  [/泰国|泰國|\bTH\b|Thailand/i, 'TH'],
+  [/菲律宾|菲律賓|\bPH\b|Philippines/i, 'PH'],
+];
+
+/** 解析节点名开头的国旗 Emoji（解决 Windows 渲染为 SGSingapore 粘连的问题） */
+export function parseNodeName(raw) {
+  const text = String(raw || '').trim();
+  const points = [...text];
+  if (points.length >= 2) {
+    const a = points[0].codePointAt(0);
+    const b = points[1].codePointAt(0);
+    if (a >= 0x1F1E6 && a <= 0x1F1FF && b >= 0x1F1E6 && b <= 0x1F1FF) {
+      const cc = String.fromCharCode(65 + (a - 0x1F1E6), 65 + (b - 0x1F1E6));
+      const clean = points.slice(2).join('').replace(/^[\s\-_|·]+/, '').trim() || text;
+      return {cc, title: clean};
+    }
+  }
+  for (const [pattern, cc] of REGION_HINTS) {
+    if (pattern.test(text)) return {cc, title: text};
+  }
+  return {cc: '', title: text};
+}
+
+export function RegionBadge({cc, size = 'sm'}) {
+  if (!cc) return null;
+  return <span className={`cl-cc ${size === 'xs' ? 'is-xs' : ''}`} data-cc={cc} aria-hidden="true">{cc}</span>;
 }
 
 export const fmt = value => value

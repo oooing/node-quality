@@ -8,12 +8,17 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 import requests
 import yaml
 from acceptance_ai_failover import Proxy, ThreadingHTTPServer, port, BaseHTTPRequestHandler, GROUP, SELECTOR
 
 from test_ai_failover import Fixture
+from ai_failover import AIFailover
+from ai_switches import SwitchRecorder
 from ai_routes import alias
+from clash_control import ClashControl
+from store import Store
 from subscriptions import read_yaml, extract_nodes
 import ai_native
 
@@ -140,6 +145,7 @@ def versioned(request):
 addr = "127.0.0.1:" + str(port())
 with tempfile.TemporaryDirectory(dir="test-results") as temp:
     cfg = generate(Path(temp).resolve())
+    published = AIFailover._path(Path(temp).resolve()).read_bytes()
 admin = requests.Session()
 admin.trust_env = False
 admin.headers["Authorization"] = "Bearer " + cfg["secret"]
@@ -192,6 +198,10 @@ def check(expected, label, desc):
 with tempfile.TemporaryDirectory(dir="test-results") as temp:
     runtime = Path(temp).resolve()
     (runtime / "config.yaml").write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf8")
+    (runtime / "clash-verge.yaml").write_bytes((runtime / "config.yaml").read_bytes())
+    AIFailover._path(runtime).write_bytes(published)
+    control = ClashControl(SimpleNamespace(roots=[runtime]))
+    recorder = SwitchRecorder(AIFailover(runtime, control), Store(runtime / "history.sqlite3"))
     with (runtime / "log").open("wb") as log:
         proc = subprocess.Popen(
             [exe, "-d", str(runtime)],
@@ -203,12 +213,24 @@ with tempfile.TemporaryDirectory(dir="test-results") as temp:
         check(order, 0, "start")
         feeds["A"] = [node(4, "one.+[🇰🇷]" + chr(96)), extra, node(2, "2")]
         check(order, 4, "changed address")
+        recorder.poll()
+        assert recorder.live["current"] == order[0]
         servers[4].online = False
         check(order, 1, "fallback")
+        recorder.poll()
+        assert recorder.live["current"] == order[1]
         servers[4].online = True
         check(order, 4, "recovery")
+        recorder.poll()
+        events = list(reversed(recorder.history()["events"]))
+        assert [e["kind"] for e in events] == ["down", "backup", "up", "return"], events
+        assert events[1]["node"] == order[1] and events[3]["node"] == order[0]
+        assert events[2]["down_at"] == events[0]["at"]
+        print("PASS: observed primary failure, cross-provider fallback, recovery and return")
         feeds["A"] = [node(2, "2"), extra]
         check(order[1:], 1, "deleted primary")
+        recorder.poll()
+        assert recorder.history()["events"][0]["kind"] == "plan"
         feeds["B"] = [extra]
         check(order[2:], 2, "deleted only selected member")
         feeds["A"] = [extra]

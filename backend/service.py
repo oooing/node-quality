@@ -11,6 +11,7 @@ import time
 from catalog import PanelError
 from clash_control import ClashControl
 from ai_failover import AIFailover
+from ai_switches import SwitchRecorder
 from detector import Detector
 from network import Network
 from quality import QualityMonitor, normalize_plan
@@ -98,6 +99,7 @@ class Service:
         self.store = Store(self.directory / 'history.sqlite3')
         self.control = ClashControl(self.subscriptions)
         self.ai_failover = AIFailover(self.directory, self.control)
+        self.switches = SwitchRecorder(self.ai_failover, self.store)
         self.ping0_bridge = Ping0Bridge(self.store)
         self.ping0_runner = Ping0Runner(self.ping0_bridge, lambda url: os.startfile(url))
         self.detector = detector or Detector(core, self.directory / 'runtime', clash_dns_for=self.control.dns_for)
@@ -291,6 +293,12 @@ class Service:
                 self.active_batch['cancelled'] = True
         self.log_task('已清空排队任务。')
 
+    def refresh_catalog(self, key):
+        previous = self.subscriptions.nodes(key)
+        self.subscriptions.refresh(key, UPDATE_HOURS)
+        with self.lock, self.subscriptions.lock, self.quality.lock:
+            self.quality.follow_refresh(previous, self.subscriptions.nodes(key))
+
     def prepare_batch(self, job):
         key = job['profile_id']
         with self.lock:
@@ -303,7 +311,7 @@ class Service:
                 self.message = '列表已移除，本次未安排检测。'
                 self.log_task(self.message, key, 'error')
                 return
-            self.subscriptions.refresh(key, UPDATE_HOURS)
+            self.refresh_catalog(key)
             profile = next((p for p in self.subscriptions.public() if p['id'] == key), None)
             if not profile or profile.get('error'):
                 reason = (profile or {}).get('error') or '列表已移除。'
@@ -446,7 +454,7 @@ class Service:
                                   'syncing': self.updating == profile['id'],
                                   'sync_queued': profile['id'] in batch_waiting or profile['id'] in self.refresh_queue,
                                   'checked_at': max((r['checked_at'] for r in records), default=None)})
-            return {'version': '0.3.61', 'profiles': profiles, 'profile_id': profile_id, 'nodes': public,
+            return {'version': '0.3.68', 'profiles': profiles, 'profile_id': profile_id, 'nodes': public,
                     'settings': dict(self.settings), 'recommendations': recommendations,
                     'favorites':favorite_nodes,
                     'ping0_jobs': self.ping0_bridge.recent(profile_id, favorites),
@@ -490,7 +498,7 @@ class Service:
                 self.updating, self.update_started = refresh, time.monotonic()
             self.log_task('开始同步列表。', refresh)
             try:
-                self.subscriptions.refresh(refresh, UPDATE_HOURS)
+                self.refresh_catalog(refresh)
                 profile = next((p for p in self.subscriptions.public() if p['id'] == refresh), None)
                 if not profile or profile.get('error'):
                     self.log_task((profile or {}).get('error') or '列表已移除。', refresh, 'error')
@@ -574,6 +582,9 @@ class Service:
         return True
 
     def run(self):
+        # The detector can block for an entire batch. Observe local choices separately.
+        threading.Thread(target=self.switches.run, args=(self.stop_event,),
+                         name='ai-switches', daemon=True).start()
         scan_at = time.time() + 60
         while not self.stop_event.is_set():
             try:

@@ -24,10 +24,11 @@
   --shadow-hover: 0 6px 20px rgba(0, 0, 0, 0.065), 0 0 0 1px rgba(0, 0, 0, 0.08);
   --shadow-float: 0 22px 60px rgba(0, 0, 0, 0.15), 0 0 0 1px rgba(0, 0, 0, 0.06);
 
-  --r-xl: 16px;
-  --r-lg: 12px;
+  --r-xl: 14px;
+  --r-lg: 14px;
   --r-md: 10px;
   --r-sm: 8px;
+  --r-xs: 6px;
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
 
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
@@ -65,17 +66,27 @@ button:not(:disabled):active { transform: scale(0.96); }
 }
 
 .r-app .astryx-button, .r-dialog .astryx-button, .cl-inspector .astryx-button {
-  min-height: 30px;
-  height: auto;
+  min-height: 32px;
+  height: 32px;
   font-size: 12.5px;
   font-weight: 550;
   gap: 5px;
   white-space: nowrap;
-  border-radius: 99px;
-  padding: 5px 12px;
+  border-radius: var(--r-sm);
+  padding: 0 12px;
   line-height: 18px;
   border: 1px solid transparent;
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 150ms ease-out;
+}
+.r-app .astryx-button.cl-icon-btn,
+.r-dialog .astryx-button.cl-icon-btn,
+.cl-inspector .astryx-button.cl-icon-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: var(--r-sm);
 }
 .r-app .astryx-button[data-variant=primary],
 .r-dialog .astryx-button[data-variant=primary],
@@ -275,7 +286,18 @@ button:not(:disabled):active { transform: scale(0.96); }
 
 .r-search { width: 176px; transition: width 180ms var(--ease); }
 .r-search:focus-within { width: 214px; }
-.r-search input { font-size: 12.5px !important; }
+.r-search .astryx-text-input {
+  height: 32px !important;
+  min-height: 32px !important;
+  border-radius: var(--r-sm) !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+.r-search input {
+  font-size: 12.5px !important;
+  height: 30px !important;
+  min-height: 30px !important;
+}
 
 /* 主画布 */
 .r-main {
@@ -294,7 +316,7 @@ dialog.r-dialog:not([open]) { display: none !important; }
   color: var(--ink);
   background: var(--surface) !important;
   border: 1px solid transparent !important;
-  border-radius: 18px !important;
+  border-radius: var(--r-xl) !important;
   box-shadow: var(--shadow-float) !important;
   overflow: hidden;
   overscroll-behavior: contain;
@@ -316,7 +338,7 @@ dialog.r-dialog:not([open]) { display: none !important; }
   background: var(--surface);
 }
 .r-dialog-head h2 { font-size: 16px; font-weight: 700; letter-spacing: -0.015em; min-width: 0; overflow-wrap: anywhere; }
-.r-dialog-head .astryx-button { width: 30px; min-height: 30px; padding: 0; border-radius: 99px; }
+.r-dialog-head .astryx-button { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: var(--r-xs); }
 .r-dialog-body {
   padding: 16px 20px 20px;
   min-width: 0;
@@ -336,13 +358,14 @@ dialog.r-dialog:not([open]) { display: none !important; }
 }
 .r-dialog-foot > span, .r-dialog-foot > p { color: var(--ink-3); font-size: 12px; margin-right: auto; }
 
-/* 通用分段器 */
+/* 通用分段器（同心圆角：外 9px = 内 6px + 内边距 3px，总高 32px 与顶栏按钮齐平） */
 .q-segment {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  height: 32px;
   padding: 3px;
-  border-radius: 99px;
+  border-radius: 9px;
   background: rgba(0, 0, 0, 0.055);
   width: fit-content;
 }
@@ -350,10 +373,14 @@ dialog.r-dialog:not([open]) { display: none !important; }
   color: var(--ink-2);
   background: none;
   border: 0;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 12px;
   font-weight: 550;
-  padding: 4px 12px;
-  border-radius: 99px;
+  padding: 0 11px;
+  border-radius: var(--r-xs);
   white-space: nowrap;
   transition: background-color 140ms ease, color 140ms ease;
 }
@@ -408,13 +435,13 @@ dialog.r-dialog:not([open]) { display: none !important; }
   padding: 9px 14px 9px 16px;
   background: rgba(29, 29, 31, 0.92);
   color: #fff;
-  border-radius: 99px;
+  border-radius: var(--r-md);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
   font-size: 12.5px;
   font-weight: 500;
   max-width: calc(100vw - 24px);
 }
-.r-toast > .astryx-button { color: rgba(255, 255, 255, 0.78); min-height: 24px; width: 24px; padding: 0; }
+.r-toast > .astryx-button { color: rgba(255, 255, 255, 0.78); min-height: 24px; height: 24px; width: 24px; min-width: 24px; padding: 0; border-radius: var(--r-xs); }
 
 .r-note { font-size: 12px; color: var(--ink-3); line-height: 1.65; margin: 6px 0 0; }
 .r-muted, .q-muted { color: var(--ink-3); font-size: 12px; }

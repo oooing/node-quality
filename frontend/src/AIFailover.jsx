@@ -2,9 +2,10 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {
   GripVertical, CircleAlert, Globe2, History, RefreshCw, Settings2,
-  X, Laptop, Server, Smartphone, QrCode, ArrowUp, ArrowDown, ArrowRight, Check
+  X, Laptop, Server, Smartphone, QrCode, Check
 } from 'lucide-react';
 import {AiDomains} from './AiDomains.jsx';
+import {SwitchHistory} from './SwitchHistory.jsx';
 import {NasFailover} from './NasFailover.jsx';
 import {Shadowrocket} from './Shadowrocket.jsx';
 import {ClashVersions} from './ClashVersions.jsx';
@@ -13,7 +14,7 @@ import {SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, ve
 import {CSS} from '@dnd-kit/utilities';
 import {Segments, ranges, units} from './Quality.jsx';
 import {api} from './api.js';
-import {B, IB, Toggle, purityHint} from './shared.jsx';
+import {B, IB, Toggle, purityHint, parseNodeName, RegionBadge} from './shared.jsx';
 import './ai-failover.css';
 
 const endpoint = '/api/ai-failover';
@@ -39,7 +40,7 @@ function MetricHeader() {
     <div className="ai-metrics">
       <span>综合</span><span>质量</span><span title={purityHint}>纯净</span><span>连通</span><span>IP 变</span>
     </div>
-    <span style={{textAlign: 'right'}}>操作</span>
+    <span/>
   </div>;
 }
 
@@ -62,8 +63,12 @@ function Metrics({row}) {
 
 function LineName({line, row}) {
   if (!line) return <b className="ai-down">线路已失效，请移除</b>;
+  const {cc, title} = parseNodeName(line.name);
   return <>
-    <span className="ai-name" title={line.name}>{line.name}</span>
+    <span className="ai-name-row">
+      <RegionBadge cc={cc} size="xs"/>
+      <span className="ai-name" title={line.name}>{title}</span>
+    </span>
     <span className="ai-source" title={line.profile_name}>
       {line.profile_name}
       {line.issue && <span className="ai-down"> · {line.issue}</span>}
@@ -72,7 +77,7 @@ function LineName({line, row}) {
   </>;
 }
 
-function PriorityRow({id, index, total, line, row, busy, onMove, onRemove}) {
+function PriorityRow({id, index, line, row, busy, onRemove}) {
   const {attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging} =
     useSortable({id, disabled: busy});
   const style = {transform: CSS.Translate.toString(transform && {...transform, x: 0}), transition};
@@ -86,8 +91,6 @@ function PriorityRow({id, index, total, line, row, busy, onMove, onRemove}) {
     <div className="ai-line"><LineName line={line} row={row}/></div>
     <Metrics row={row}/>
     <div className="ai-row-actions">
-      <IB label="上移" icon={ArrowUp} isDisabled={busy || index === 0} onClick={() => onMove(index, index - 1)}/>
-      <IB label="下移" icon={ArrowDown} isDisabled={busy || index === total - 1} onClick={() => onMove(index, index + 1)}/>
       <IB label={'移除第' + (index + 1) + '条'} icon={X} isDisabled={busy} onClick={() => onRemove(id)}/>
     </div>
   </div>;
@@ -212,11 +215,6 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
     const from = ids.indexOf(active.id), to = ids.indexOf(over.id);
     if (from >= 0 && to >= 0) setIds(arrayMove(ids, from, to));
   }
-  function moveLine(from, to) {
-    if (to < 0 || to >= ids.length) return;
-    generation.current++;
-    setIds(current => arrayMove(current, from, to));
-  }
   function removeLine(id) {
     generation.current++;
     setIds(current => current.filter(item => item !== id));
@@ -256,6 +254,7 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
       </h1>
       <div className="r-header-tools">
         <Segments label="统计时段" options={ranges} value={days} onChange={setDays}/>
+        <SwitchHistory days={days} variant="secondary"/>
         <B variant="secondary" icon={Globe2} isDisabled={busy} onClick={() => setDomainsOpen(true)}>
           域名{info?.needsDomainUpdate ? ' (+)' : ''}
         </B>
@@ -272,17 +271,25 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
       {error && <div role="alert" className="ai-warning"><CircleAlert size={15}/>{error}</div>}
       {!info && !error && <p className="q-muted">正在读取 Clash…</p>}
 
-      {info && <>
+      {info && (() => {
+        const outOfSync = Boolean(info.active && info.ready && !info.pending && info.publishedCount >= 2 && !info.matches && !info.renameOnly);
+        const syncTip = showSync ? [sync.state === 'independent' ? showSync : '订阅' + showSync, sync.text, sync.time].filter(Boolean).join(' · ') : '';
+        const currentParsed = parseNodeName(info.current);
+        return <>
         <section className="q-panel ai-summary">
           <div className="ai-summary-top">
             <div className="ai-route" role="status" aria-atomic="true">
-              <strong className="ai-takeover" data-tone={tone}>{status}</strong>
-              {verified && !empty && (
+              <strong className="ai-takeover" data-tone={tone} title={syncTip || undefined}>{status}</strong>
+              {verified && !empty && <>
+                <span className="ai-sep" aria-hidden="true">·</span>
                 <span className="ai-current" aria-label="Clash 当前选线">
-                  {shared ? '统一主备' : 'AI-固定节点'} <ArrowRight size={12} style={{verticalAlign: '-2px'}}/>{' '}
-                  <b>{info.current}</b>
-                  {(info.source || !info.active) && <small>（{info.source || info.target}）</small>}
+                  <RegionBadge cc={currentParsed.cc} size="xs"/>
+                  <b title={info.current}>{currentParsed.title}</b>
+                  {(info.source || !info.active) && <small>{info.source || info.target}</small>}
                 </span>
+              </>}
+              {outOfSync && (
+                <span className="ai-pill-warn" title="已保存方案与运行中顺序不一致，点右上角「保存并应用」同步">待同步</span>
               )}
             </div>
             <div className="q-segment" role="group" aria-label="主备范围">
@@ -298,16 +305,15 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
             </div>
           </div>
 
-          {showSync && <p className="ai-sync" data-state={sync.state} role="status">
-            <strong>{sync.state === 'independent' ? showSync : '订阅' + showSync}</strong>
-            <span>{sync.text}</span>
-            {sync.time && <time>{sync.time}</time>}
-          </p>}
+          {showSync && ['pending', 'error'].includes(sync.state) && (
+            <p className="ai-sync" data-state={sync.state} role="status">
+              <strong>{'订阅' + showSync}</strong>
+              <span>{sync.text}</span>
+              {sync.time && <time>{sync.time}</time>}
+            </p>
+          )}
           {info.reason && <p className="q-bad" style={{fontSize: 12.5}}>{info.reason}</p>}
           {scopeIssue && <p className="q-bad" style={{fontSize: 12.5}}>{info.scopeError || '部分代理组未同步，请检查 Clash 扩展脚本。'}</p>}
-          {info.active && info.ready && !info.pending && info.publishedCount >= 2 && !info.matches && !info.renameOnly && (
-            <p className="q-bad" style={{fontSize: 12.5}}>已保存方案与运行中顺序不一致，点右上角「保存并应用」同步。</p>
-          )}
         </section>
 
         {metrics?.days === days && metrics.failed && <p role="alert" className="q-bad">监控数据暂时无法读取。</p>}
@@ -331,9 +337,9 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
                 onDragCancel={() => setDragging(false)} onDragEnd={finishDrag}>
                 <SortableContext items={ids} strategy={verticalListSortingStrategy}>
                   {ids.map((id, index) => (
-                    <PriorityRow key={id} id={id} index={index} total={ids.length}
+                    <PriorityRow key={id} id={id} index={index}
                       line={byId.get(id)} row={rows?.get(byId.get(id)?.metricId)}
-                      busy={busy} onMove={moveLine} onRemove={removeLine}/>
+                      busy={busy} onRemove={removeLine}/>
                   ))}
                 </SortableContext>
               </DndContext>
@@ -386,7 +392,8 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
             </div>
           </div>
         </section>
-      </>}
+      </>;
+      })()}
     </main>
 
     {mobile && <Shadowrocket autoSync={mobile === 'sync'} info={info} ids={ids} valid={valid}

@@ -4,7 +4,8 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Switch} from '@astryxdesign/core/Switch';
 import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
 import {X, Star, GitBranch, RefreshCw, ArrowRight, CircleAlert, FolderOpen, Zap, ChevronDown} from 'lucide-react';
-import {B, IB, fmt, grade, ClaudeScore, PingFeedback, purityFromRisk, purityHint, purityTiers, pingHint, invertLimit} from './shared.jsx';
+import {B, IB, fmt, grade, ClaudeScore, PingFeedback, purityFromRisk, purityHint, purityTiers, pingHint, invertLimit, parseNodeName, RegionBadge} from './shared.jsx';
+import {Trend, TrendLegend} from './QualityTrend.jsx';
 import {useFailoverEntry} from './useFailoverEntry.js';
 import './dialogs.css';
 
@@ -38,7 +39,8 @@ function Diagnosis({record}) {
 
 export default function Dialogs({
   modal, setModal, state, api, refresh, notify, operate,
-  onCheck, onPing, onLatency, onFavorite, onSwitch, controlFor, switching, onViewSource
+  onCheck, onPing, onLatency, onFavorite, onSwitch, controlFor, switching, onViewSource,
+  qualityById, qualityData
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -64,6 +66,7 @@ export default function Dialogs({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [retry, setRetry] = useState(0);
   const [detailState, setDetailState] = useState(null);
+  const [nodeQuality, setNodeQuality] = useState(null);
 
   const allNodes = useMemo(() =>
     [...new Map([...(state?.favorites || []), ...(state?.nodes || [])].map(n => [n.id, n])).values()],
@@ -93,7 +96,7 @@ export default function Dialogs({
     setSettingsTab('sources'); setEnabledDraft(null);
     setAutomatic(!state?.settings?.paused);
     setTab(modal.tab || 'history');
-    if (modal.kind === 'detail') { setHistory([]); setPingHistory([]); setHistoryError(''); }
+    if (modal.kind === 'detail') { setHistory([]); setPingHistory([]); setHistoryError(''); setNodeQuality(null); }
   }, [modal?.kind, modal?.id]);
 
   // 右侧检查器 Esc 快捷关闭
@@ -123,16 +126,18 @@ export default function Dialogs({
       running = true;
       if (initial) setHistoryLoading(true);
       try {
-        const [records, supplements, sourceState] = await Promise.all([
+        const [records, supplements, sourceState, qDetail] = await Promise.all([
           api('/api/history?node=' + encodeURIComponent(id)),
           api('/api/ping0/history?node=' + encodeURIComponent(id)),
           prof ? api('/api/state?profile=' + encodeURIComponent(prof)) : Promise.resolve(null),
+          api('/api/quality?days=7&node=' + encodeURIComponent(id)).catch(() => null),
         ]);
         if (alive) {
           setHistory(records);
           setPingHistory(supplements);
           setHistoryError('');
           if (sourceState) setDetailState({node: sourceState.nodes.find(n => n.id === id), jobs: sourceState.ping0_jobs});
+          if (qDetail) setNodeQuality(qDetail);
         }
       } catch (e) {
         if (alive) setHistoryError(e.message || '记录暂时无法读取');
@@ -254,14 +259,39 @@ export default function Dialogs({
     const ctrl = node && controlFor ? controlFor(node) : null;
     const isUsing = Boolean(ctrl?.eligible && ctrl.group?.selected === node?.name);
     const canSwitch = Boolean(ctrl?.eligible);
+    const {cc, title: cleanTitle} = parseNodeName(node?.name);
+    const qRow = nodeQuality?.rows?.[0] || (node ? qualityById?.get(node.id) : null);
+    const qStats = qRow?.stats;
+    const qRating = qRow?.rating;
+    const qTrendData = nodeQuality || qualityData;
+    const hasTrend = Boolean(qStats && qTrendData && (qRow?.minutes || qStats.samples > 0 || qStats.last));
+    const avgLatency = qStats?.mean != null
+      ? `${Math.round(qStats.mean)} ms`
+      : connectivity?.status === 'ok' ? `${connectivity.delay_ms} ms` : '—';
+    const claudeText = reason?.claude_trust?.status === 'ok'
+      ? (reason.claude_trust.score === 0 ? '受限' : reason.claude_trust.score) : '—';
+    const trendSummary = qStats ? [
+      qStats.samples != null ? `采样 ${qStats.samples} 次` : '',
+      qStats.peak_rate != null ? `晚间 ${qStats.peak_rate}%` : '',
+      qStats.outages != null ? `断线 ${qStats.outages} 次` : '',
+      qStats.comparisons > 0 ? `IP 变 ${qStats.changes} 次` : '',
+    ].filter(Boolean).join(' · ') : '';
+
     return <>
       <div className="cl-inspector-backdrop" onClick={() => !busy && setModal(null)}/>
       <aside className="cl-inspector" role="dialog" aria-modal="true" aria-labelledby="inspector-title">
         <div className="cl-insp-head">
-          <div>
-            <h2 id="inspector-title">{node?.name || '线路详情'}</h2>
+          <div style={{minWidth: 0}}>
+            <div className="cl-insp-title-row">
+              <RegionBadge cc={cc}/>
+              <h2 id="inspector-title">{cleanTitle || '线路详情'}</h2>
+            </div>
             {node && <div className="cl-insp-sub">
-              {node.profile_name || profileName(state, node.profile_id)} · {node.observed_ip || latest?.ip || '未取得 IP'}
+              {[
+                node.profile_name || profileName(state, node.profile_id),
+                node.observed_ip || latest?.ip || '未取得 IP',
+                latest ? `上次 ${fmt(latest.checked_at)}` : '',
+              ].filter(Boolean).join(' · ')}
             </div>}
           </div>
           <IB label="关闭" icon={X} isDisabled={!!busy} onClick={() => setModal(null)}/>
@@ -283,31 +313,58 @@ export default function Dialogs({
           {!node ? <p className="r-note">这条线路已不在当前列表。</p> : <>
             {tab === 'history' && <>
               <div className="cl-mini-grid">
+                <div className="cl-mini-stat">
+                  <small>综合</small>
+                  <strong>{qRating?.overall ?? '—'}</strong>
+                </div>
                 <div className="cl-mini-stat" title={purityHint}>
                   <small>纯净度</small>
                   <strong>{changedIP ? '待评' : hasScore ? purity : '—'}</strong>
                 </div>
                 <div className="cl-mini-stat">
+                  <small>监控质量</small>
+                  <strong>{qStats?.score ?? '—'}</strong>
+                </div>
+                <div className="cl-mini-stat">
+                  <small>7 天连通</small>
+                  <strong>{qStats?.rate != null ? `${qStats.rate}%` : '—'}</strong>
+                </div>
+                <div className="cl-mini-stat">
+                  <small>平均延迟</small>
+                  <strong>{avgLatency}</strong>
+                </div>
+                <div className="cl-mini-stat">
+                  <small>延迟波动</small>
+                  <strong>{qStats?.jitter != null ? `±${Math.round(qStats.jitter)} ms` : '—'}</strong>
+                </div>
+                <div className="cl-mini-stat">
                   <small>Claude</small>
                   <strong style={{color: reason?.claude_trust?.score === 0 ? 'var(--bad)' : undefined}}>
-                    {reason?.claude_trust?.status === 'ok' ? (reason.claude_trust.score === 0 ? '受限' : reason.claude_trust.score) : '—'}
+                    {claudeText}
                   </strong>
                 </div>
                 <div className="cl-mini-stat">
                   <small>Ping0</small>
                   <strong>{pingScore ?? '—'}</strong>
                 </div>
+                <div className="cl-mini-stat">
+                  <small>下载速度</small>
+                  <strong>{qStats?.speed_median != null ? `${qStats.speed_median} Mbps` : '—'}</strong>
+                </div>
               </div>
 
-              {(connectivity?.status === 'ok' || ratingNote) && (
-                <p className="r-note" style={{marginTop: 0}}>
-                  {[
-                    connectivity?.status === 'ok' ? `延迟 ${connectivity.delay_ms} ms` : '',
-                    ratingNote || '',
-                    latest ? `上次 ${fmt(latest.checked_at)}` : '',
-                  ].filter(Boolean).join(' · ')}
-                </p>
+              {hasTrend && (
+                <section className="cl-insp-trend-box" aria-label="近 7 天连通走势">
+                  <div className="cl-insp-trend-head">
+                    <h3>近 7 天连通走势</h3>
+                    {trendSummary && <span>{trendSummary}</span>}
+                  </div>
+                  <Trend stats={qStats} days={7} data={qTrendData} showDates/>
+                  <TrendLegend days={7}/>
+                </section>
               )}
+
+              {ratingNote && <p className="r-note" style={{marginTop: 0}}>{ratingNote}</p>}
 
               {node.ip_alert && (
                 <div className="r-detail-change">

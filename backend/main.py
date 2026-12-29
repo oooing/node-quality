@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import re
+import sqlite3
 import sys
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -91,6 +92,15 @@ def handler(service, token, ui):
                     self.send({'error': '监控时间范围无效。'}, 400)
             elif route.path == '/api/task-log':
                 self.send(service.task_log())
+            elif route.path == '/api/ai-switches':
+                try:
+                    days = int(query.get('days', ['7'])[0])
+                    before = int(query['before'][0]) if 'before' in query else None
+                    self.send(service.switches.history(days, before))
+                except ValueError:
+                    self.send({'error': '切换记录查询范围无效。'}, 400)
+                except sqlite3.Error:
+                    self.send({'error': '暂时无法读取切换记录。'}, 503)
             elif route.path == '/api/history':
                 self.send(service.store.history(query.get('node', [''])[0]))
             elif route.path == '/api/ping0/history':

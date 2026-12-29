@@ -1,0 +1,70 @@
+.switch-dialog {
+  --switch-text: var(--ink);
+  --switch-muted: var(--ink-3);
+  --switch-line: var(--line);
+  color: var(--switch-text);
+  font-variant-numeric: tabular-nums;
+}
+.switch-tools, .switch-current, .switch-path, .switch-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+}
+.switch-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 12px 22px 14px;
+  border-bottom: 1px solid var(--switch-line);
+  font-size: 13px;
+  color: var(--switch-muted);
+}
+.switch-tools [role="status"] {flex: 1 1 280px; min-width: 0}
+.switch-tools p {margin: 0}
+.switch-current, .switch-path {flex-wrap: wrap; overflow-wrap: anywhere}
+.switch-current b, .switch-path b {color: var(--switch-text); font-weight: 600}
+.switch-warning {color: var(--bad)}
+.switch-dialog .switch-log {
+  min-height: min(220px, 32vh);
+  gap: 20px;
+  padding: 16px 22px 20px;
+  overscroll-behavior: contain;
+}
+.switch-log h3 {color: var(--ink-2); font-size: 12.5px; font-weight: 650}
+.switch-log ol {list-style: none; margin: 5px 0 0; padding: 0}
+.switch-log li {
+  display: grid;
+  grid-template-columns: 65px 118px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 13px 0;
+  line-height: 1.6;
+}
+.switch-log li + li {border-top: 1px solid var(--switch-line)}
+.switch-log time, .switch-path {color: var(--switch-muted)}
+.switch-log strong {font-weight: 600; display: flex; align-items: center; gap: 9px; color: var(--ink)}
+.switch-log strong::before {content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor}
+.switch-log [data-kind="down"] strong {color: var(--bad)}
+.switch-log [data-kind="backup"] strong {color: var(--warn)}
+.switch-log :is([data-kind="up"], [data-kind="return"]) strong {color: var(--good)}
+.switch-path {gap: 4px 8px; min-width: 0}
+.switch-path svg {flex: none}
+.switch-empty {
+  margin: auto;
+  padding: 34px 0;
+  display: grid;
+  justify-items: center;
+  gap: 9px;
+  color: var(--switch-muted);
+  text-align: center;
+}
+.switch-empty b {font-size: 14px; color: var(--switch-text)}
+.switch-dialog .r-dialog-foot small {flex: 1 1 300px; line-height: 1.6; color: var(--switch-muted)}
+.switch-pages {margin-left: auto}
+@media (max-width: 720px) {
+  .switch-log li {grid-template-columns: 65px minmax(0, 1fr)}
+  .switch-path {grid-column: 2}
+}
+@media (max-width: 940px) {
+  .r-workspace .r-header.ai-header {height: auto; row-gap: 8px}
+  .ai-header > .q-flex {justify-content: flex-start; gap: 6px}
+}
