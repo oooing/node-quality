@@ -2,19 +2,51 @@
 
 <h1 align="center">Yunjian · 云鉴</h1>
 
-<p align="center">Compare Clash subscriptions over time and set a backup route for AI traffic.</p>
+<p align="center"><strong>Compare Clash subscriptions over time and set a backup route for AI traffic.</strong></p>
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian_0.9.1_x64-setup.exe"><strong>Download for Windows x64 · V0.9.1</strong></a> · <a href="./docs/guide.zh-CN.md">User guide (Chinese)</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.1">Release notes</a></p>
-
-## Yunjian in 90 seconds
+<h2 align="center">Yunjian in 90 seconds</h2>
 
 https://github.com/user-attachments/assets/f26f4e9b-cadb-43bc-b189-98653a0670f9
 
-<p align="center"><sub>Mandarin audio · English subtitles</sub> · <a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian-90s-1080p.mp4">Download the 1080p original (Chinese)</a> · <a href="./docs/subtitles/Yunjian.en.srt">English subtitles (SRT)</a></p>
+<p align="center">
+  <sub>Play in 720p · Mandarin audio · English subtitles</sub><br />
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian-90s-1080p.mp4">Download the 1080p original (Chinese)</a> · <a href="./docs/subtitles/Yunjian.en.srt">English subtitles (SRT)</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian_0.9.1_x64-setup.exe"><img src="./docs/media/download.en.png" alt="Download for Windows x64" width="227" height="46" /></a>
+</p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.1">V0.9.1 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">User guide (Chinese)</a> · <a href="https://github.com/oooing/node-quality/issues">Report an issue</a></p>
+
+## A 28 ms response. How does it hold up at night?
+
+In the video, Xinghe’s Tokyo 03 responds in **28 ms** on a single check. Over seven days it averages **83 ms** and connects **87.4%** of the time. In the evening that rate falls to **50%**. Open a node card to compare a single result with its history.
+
+<p align="center">
+  <a href="./docs/media/routes.png"><img src="./docs/media/routes.png" alt="Six Xinghe nodes with IP purity, connection success rates, average latency and connection history" width="800" /></a>
+</p>
+<p align="center"><sub>Yunjian V0.9.1 with fictional subscriptions and sample IPs · Click an image to enlarge</sub></p>
+
+<details>
+<summary>See the seven-day history and the latest check for Tokyo 03</summary>
+
+<p align="center">
+  <a href="./docs/media/trend.png"><img src="./docs/media/trend.png" alt="Tokyo 03 has 167 samples, a 50% evening success rate and a 28 ms result on its latest check" width="436" /></a>
+</p>
+
+</details>
 
 ## Which subscription would you renew?
 
-In the video, one Xinghe node responds in just 28 ms, then drops connections night after night. A week of measurements shows why the best choice for stability can differ from the best choice for a low-risk exit IP.
+Switch from 节点 (Nodes) to 订阅 (Subscriptions) in the monitor. Compare the last **24 hours, 7 days or 30 days**. Across the 18 demo nodes, Haiwan offers the most reliable connections and Songlin has lower-risk exit IPs.
+
+<p align="center">
+  <a href="./docs/media/subscriptions.png"><img src="./docs/media/subscriptions.png" alt="Seven-day quality ranking with Haiwan at 98.2, Songlin at 94.8 and Xinghe at 82" width="780" /></a>
+</p>
+<p align="center"><sub>Haiwan leads on quality. Songlin leads on IP purity and overall score.</sub></p>
+
+<details>
+<summary>How quality, IP purity and the overall score work</summary>
 
 | What matters to you? | What to compare | In the demo |
 | --- | --- | --- |
@@ -22,15 +54,37 @@ In the video, one Xinghe node responds in just 28 ms, then drops connections nig
 | A low-risk exit IP | IP purity is 100 minus the IPPure risk score. Higher is better. | Songlin leads with 96.5. |
 | A balance of both | Subscription score = (quality + 2 × IP purity) ÷ 3. | Songlin leads with 95.9. |
 
-The video uses fictional subscriptions and sample IP addresses. Compare nodes or subscriptions over **24 hours, 7 days or 30 days**. Open the score breakdown to see the calculation.
+Each metric averages the nodes with a score. Zeros count and missing values are skipped. Open 怎么算 to check the counts and the math. For Songlin, (94.8 + 2 × 96.5) ÷ 3 ≈ 95.9.
 
-## From your first check to AI failover
+</details>
 
-1. **Check a subscription.** Choose one that Yunjian found in Clash Verge Rev and click 检测 (Check). You can also import a subscription URL or YAML file under 设置 → 线路. Tests run in a separate Mihomo process and leave your active route in place.
-2. **Collect a history.** Choose what to track in 监控 → 监控设置 and start monitoring. Compare providers under 订阅 or open 节点 to see retries, outages and exit IP changes for a single node.
-3. **Set up a backup.** Add nodes from different subscriptions to AI 主备. Drag the primary to the top and order the backups below it. Choose 仅 AI (AI only), then 保存并应用 (Save and apply). Regular browsing keeps its existing rules. 切换记录 shows local failover and recovery times.
+## Choose a backup from another subscription
 
-Local failover requires Clash Verge Rev in rule mode, AI routing rules and a selector named `AI-固定节点`. Yunjian syncs the order. Clash checks the nodes, switches to the first available backup and returns to the primary when it recovers. You can also [configure a QNAP NAS](./docs/guide.zh-CN.md#nas-主备) or [export a Shadowrocket configuration](./docs/guide.zh-CN.md#ipad-和-iphone-小火箭).
+Put Haiwan’s Tokyo 01 first and Songlin’s Osaka 02 second. When Tokyo goes offline, Clash sends new connections that match the AI rules through Osaka. It switches back when Tokyo recovers. With 仅 AI (AI only), regular browsing keeps its existing rules.
+
+<p align="center">
+  <a href="./docs/media/failover.png"><img src="./docs/media/failover.png" alt="Osaka 02 is active while Tokyo 01 remains first in the priority list" width="780" /></a>
+</p>
+<p align="center"><sub>The top line shows the active route. The list below keeps your preferred order.</sub></p>
+
+<details>
+<summary>Follow a switch from Tokyo to Osaka and back</summary>
+
+<p align="center">
+  <a href="./docs/media/switches.png"><img src="./docs/media/switches.png" alt="The primary check failed at 22:12:00 and recovered at 22:14:01. The route switched at 22:12:04 and switched back at 22:14:04." width="700" /></a>
+</p>
+
+On this PC, failures and recoveries use Clash check times. Switches use the time Yunjian observed them. Events while Yunjian is closed are not added later.
+
+</details>
+
+## Get started in three steps
+
+1. **Check a subscription.** Pick one detected in Clash Verge Rev and click 检测 (Check). You can also import a URL or YAML file under 设置 → 线路. Checks use a separate Mihomo process and leave the active route in place.
+2. **Monitor your nodes.** Choose subscriptions or nodes in 监控 → 监控设置 and start monitoring. Once you have a history, open 订阅 and click 查看节点 to inspect a provider’s nodes.
+3. **Set the priority.** Right-click a node and choose 加入 AI 主备. Drag the nodes into order, choose 仅 AI and 本机 Clash, then click 保存并应用 (Save and apply).
+
+Local failover requires Clash Verge Rev in rule mode, AI routing rules and a selector named `AI-固定节点`. You can also [configure a QNAP NAS](./docs/guide.zh-CN.md#nas-主备) or [export a Shadowrocket configuration](./docs/guide.zh-CN.md#ipad-和-iphone-小火箭).
 
 ## Install and update
 
@@ -40,4 +94,4 @@ Subscriptions, settings and history stay on your PC. Tests use some data and exp
 
 ---
 
-[Report an issue](https://github.com/oooing/node-quality/issues) · [Build from source (Chinese)](./docs/guide.zh-CN.md#运行与构建) · [License · GPL-3.0](./LICENSE)
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian_0.9.1_x64-setup.exe">Download for Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.1">Release notes</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Build from source (Chinese)</a> · <a href="./LICENSE">License · GPL-3.0</a></p>
