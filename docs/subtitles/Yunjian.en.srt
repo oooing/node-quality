@@ -1,0 +1,107 @@
+1
+00:00:00,133 --> 00:00:03,400
+Three proxy subscriptions. Which one would you renew?
+
+2
+00:00:03,633 --> 00:00:06,400
+Based on latency alone, would you pick this one?
+
+3
+00:00:06,633 --> 00:00:09,900
+But it keeps dropping out at night.
+
+4
+00:00:10,133 --> 00:00:12,900
+Use Yunjian to compare all three.
+
+5
+00:00:13,133 --> 00:00:16,400
+Yunjian reads your subscriptions from Clash.
+
+6
+00:00:16,633 --> 00:00:19,900
+Tests leave your active connection alone.
+
+7
+00:00:20,133 --> 00:00:23,400
+Each card shows the exit IP and its purity score.
+
+8
+00:00:23,633 --> 00:00:26,400
+Turn on monitoring and collect a few days of data.
+
+9
+00:00:26,633 --> 00:00:29,900
+Open the subscription rankings and select 7 days.
+
+10
+00:00:30,133 --> 00:00:32,900
+Sort by quality to see which is more reliable.
+
+11
+00:00:33,133 --> 00:00:35,900
+Haiwan comes first this week.
+
+12
+00:00:36,133 --> 00:00:39,400
+Sort by IP purity and Songlin takes the lead.
+
+13
+00:00:39,633 --> 00:00:42,400
+The overall score combines both.
+
+14
+00:00:42,633 --> 00:00:45,900
+Open the breakdown to check the math.
+
+15
+00:00:46,133 --> 00:00:49,400
+For stability, pick a primary node from Haiwan.
+
+16
+00:00:49,633 --> 00:00:52,900
+What if it drops while you’re coding with AI?
+
+17
+00:00:53,133 --> 00:00:56,400
+That’s where AI failover comes in.
+
+18
+00:00:56,633 --> 00:01:00,400
+Use Haiwan as primary and Songlin as backup.
+
+19
+00:01:00,633 --> 00:01:03,400
+Drag the nodes into your preferred order.
+
+20
+00:01:03,633 --> 00:01:06,900
+Choose AI only, then Save and apply.
+
+21
+00:01:07,133 --> 00:01:10,400
+Regular browsing keeps its usual route.
+
+22
+00:01:10,633 --> 00:01:14,400
+If the primary fails a check, Clash switches to backup.
+
+23
+00:01:14,633 --> 00:01:17,400
+It switches back when the primary recovers.
+
+24
+00:01:17,633 --> 00:01:21,400
+See when it switched and how long the outage lasted.
+
+25
+00:01:21,633 --> 00:01:24,900
+Use it with Clash on PC, a NAS or Shadowrocket.
+
+26
+00:01:25,200 --> 00:01:27,566
+Yunjian. Choose a route based on real data.
+
+27
+00:01:27,566 --> 00:01:29,533
+Keep a backup ready.

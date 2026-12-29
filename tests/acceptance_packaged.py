@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     installed = '--installed' in sys.argv
-    output = ROOT / 'test-results' / ('installed-090' if installed else 'packaged-090')
+    output = ROOT / 'test-results' / ('installed-091' if installed else 'packaged-091')
     output.mkdir(parents=True, exist_ok=True)
     executable = (Path(os.environ['LOCALAPPDATA']) / 'Programs/NodeQuality/node-quality.exe'
                   if installed else ROOT / 'src-tauri/target/release/node-quality.exe')
@@ -66,7 +66,7 @@ def main():
                 expect(page.locator('.production-app')).to_be_visible(timeout=20000)
                 state = page.evaluate("""async () => (await fetch('/api/state', {
                     headers: {'X-App-Token':sessionStorage.getItem('app-token')}})).json()""")
-                assert state['version'] == '0.9.0'
+                assert state['version'] == '0.9.1'
                 assert state['desktop'] and state['app_update'] is None
                 expect(page.get_by_role('link', name='GitHub', exact=True)).to_have_attribute(
                     'href', 'https://github.com/oooing/node-quality')
