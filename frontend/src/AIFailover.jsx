@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {
   GripVertical, CircleAlert, Globe2, History, RefreshCw, Settings2,
-  X, Laptop, Server, Smartphone, QrCode, Check
+  X, Laptop, Server, Smartphone, QrCode, Check, MoreHorizontal
 } from 'lucide-react';
 import {AiDomains} from './AiDomains.jsx';
 import {SwitchHistory} from './SwitchHistory.jsx';
@@ -136,6 +136,17 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
   const [mobileResult, setMobileResult] = useState(null);
   const [domainsOpen, setDomainsOpen] = useState(false);
   const [versions, setVersions] = useState(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef(null);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = e => { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false); };
+    const onKey = e => { if (e.key === 'Escape') setMoreOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey); };
+  }, [moreOpen]);
   const [initialUnified, setInitialUnified] = useState(false);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -255,11 +266,25 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
       <div className="r-header-tools">
         <Segments label="统计时段" options={ranges} value={days} onChange={setDays}/>
         <SwitchHistory days={days} variant="secondary"/>
-        <B variant="secondary" icon={Globe2} isDisabled={busy} onClick={() => setDomainsOpen(true)}>
-          域名{info?.needsDomainUpdate ? ' (+)' : ''}
-        </B>
-        <B variant="secondary" icon={History} isDisabled={!info || busy || dirty || !!info.reason} onClick={() => setVersions('list')}>版本</B>
-        <IB label="刷新" icon={RefreshCw} isDisabled={busy} onClick={() => { setActionError(''); load(!info); setRefreshCount(c => c + 1); }}/>
+        <div className="ai-more-wrap" ref={moreRef}>
+          <IB label="更多操作" icon={MoreHorizontal} variant="secondary"
+            aria-expanded={moreOpen} aria-haspopup="menu"
+            className={info?.needsDomainUpdate ? 'has-badge' : ''}
+            onClick={() => setMoreOpen(v => !v)}/>
+          {moreOpen && (
+            <div className="ai-more-menu" role="menu">
+              <button type="button" role="menuitem" disabled={busy} onClick={() => { setMoreOpen(false); setDomainsOpen(true); }}>
+                <Globe2 size={14}/><span>AI 分流域名{info?.needsDomainUpdate ? ' (+)' : ''}</span>
+              </button>
+              <button type="button" role="menuitem" disabled={!info || busy || dirty || !!info.reason} onClick={() => { setMoreOpen(false); setVersions('list'); }}>
+                <History size={14}/><span>配置版本与备份</span>
+              </button>
+              <button type="button" role="menuitem" disabled={busy} onClick={() => { setMoreOpen(false); setActionError(''); load(!info); setRefreshCount(c => c + 1); }}>
+                <RefreshCw size={14}/><span>立即刷新</span>
+              </button>
+            </div>
+          )}
+        </div>
         <B variant="primary" icon={Check} isLoading={busy} isDisabled={applyDisabled} onClick={handlePrimaryApply}>
           保存并应用
         </B>

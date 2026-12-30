@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/119f4343-b26b-4877-922a-2cfc3d89e198
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe"><img src="./docs/media/download.ja.png" alt="Windows x64 版をダウンロード" width="253" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe"><img src="./docs/media/download.ja.png" alt="Windows x64 版をダウンロード" width="253" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">V0.9.3 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">利用ガイド（中国語）</a> · <a href="https://github.com/oooing/node-quality/issues">問題を報告</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">V0.9.4 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">利用ガイド（中国語）</a> · <a href="https://github.com/oooing/node-quality/issues">問題を報告</a></p>
 
 ## 遅延 28 ms の回線は夜も安定している？
 
@@ -94,4 +94,4 @@ Windows 10 / 11 x64 に対応しています。ご自身の契約またはノー
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe">Windows x64 版をダウンロード</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">リリースノート</a> · <a href="./docs/guide.zh-CN.md#运行与构建">ソースからビルド（中国語）</a> · <a href="./LICENSE">ライセンス · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe">Windows x64 版をダウンロード</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">リリースノート</a> · <a href="./docs/guide.zh-CN.md#运行与构建">ソースからビルド（中国語）</a> · <a href="./LICENSE">ライセンス · GPL-3.0</a></p>

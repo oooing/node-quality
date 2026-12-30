@@ -1,5 +1,51 @@
 /* AI 主备极静样式：单行接管条 + 清晰顺位表 + 3 张设备开关卡 */
 .ai-main { display: flex; flex-direction: column; gap: 18px; }
+.ai-more-wrap { position: relative; display: inline-flex; }
+.ai-more-wrap .has-badge { position: relative; }
+.ai-more-wrap .has-badge::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.ai-more-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 168px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-float);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ai-more-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 10px;
+  border-radius: var(--r-xs);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ai-more-menu button:hover:not(:disabled) { background: rgba(15, 23, 42, 0.05); }
+.ai-more-menu button:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .ai-summary {
   padding: 12px 18px;

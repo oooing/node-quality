@@ -12,7 +12,7 @@ import {TasksPanel} from './Tasks.jsx';
 import './dialogs.css';
 
 const preferred = [['HK', '香港'], ['TW', '台湾'], ['JP', '日本'], ['SG', '新加坡'], ['US', '美国']];
-const settingsTabs = [['sources', '线路'], ['plan', '计划'], ['startup', '启动'], ['logs', '记录'], ['update', '更新']];
+const settingsTabs = [['sources', '线路'], ['general', '常规'], ['logs', '记录'], ['update', '更新']];
 const startupOptions = [
   ['off', '不开机自启'],
   ['window', '开机显示主窗口'],
@@ -95,7 +95,8 @@ export default function Dialogs({
     setMinPurity(invertLimit(state?.settings?.recommendation?.max_risk ?? 30));
     setRegions(state?.settings?.recommendation?.regions || []);
     setStartupMode(null); setStartupDraft(null); setStartupError('');
-    setSettingsTab(modal.kind === 'settings' && ['update', 'logs', 'plan', 'startup', 'sources'].includes(modal.tab) ? modal.tab : 'sources'); setEnabledDraft(null);
+    const mappedTab = (modal.tab === 'plan' || modal.tab === 'startup') ? 'general' : modal.tab;
+    setSettingsTab(modal.kind === 'settings' && ['update', 'logs', 'general', 'sources'].includes(mappedTab) ? mappedTab : 'sources'); setEnabledDraft(null);
     setAutomatic(!state?.settings?.paused);
     setTab(modal.tab || 'history');
     if (modal.kind === 'detail') { setHistory([]); setPingHistory([]); setHistoryError(''); setNodeQuality(null); }
@@ -110,7 +111,7 @@ export default function Dialogs({
   }, [modal?.kind, busy, setModal]);
 
   useEffect(() => {
-    if (modal?.kind !== 'settings' || settingsTab !== 'startup' || startupMode !== null) return;
+    if (modal?.kind !== 'settings' || settingsTab !== 'general' || startupMode !== null) return;
     let active = true;
     setStartupError('');
     api('/api/startup', {action: 'read'}).then(({mode}) => {
@@ -407,24 +408,87 @@ export default function Dialogs({
               </div>
             </>}
 
-            {tab === 'risk' && (
-              <div className="r-risk-help">
-                <p><strong>所有指标统一 0–100，越高越好。</strong></p>
-                <p>纯净度 = 100 − IPPure 风险分。
-                  {hasScore && <strong className="purity-example">100 − {latest.score} = {purity} 分</strong>}
-                </p>
-                <div className="production-tiers">{purityTiers.map(({min, label}, index) => (
-                  <React.Fragment key={min}>
-                    <span>{min} ≤ 纯净度 {index === 0 ? '≤ 100' : `< ${purityTiers[index - 1].min}`}</span>
-                    <strong>{label}</strong>
-                  </React.Fragment>
-                ))}</div>
+            {tab === 'risk' && (() => {
+              const b = qStats?.breakdown;
+              const qualityParts = [
+                ['availability', '连通表现', '40'],
+                ['jitter', '延迟波动', '20'],
+                ['ip', 'IP 稳定', '20'],
+                ['latency', '平均延迟', '10'],
+                ['outages', '断线', '10'],
+              ];
+              return <div className="r-risk-help">
+                <section className="cl-help-card">
+                  <h3>近 7 天连通率</h3>
+                  <p>独立引擎按周期依次访问 Cloudflare 与 Google <code>generate_204</code>（超时 5 秒）：一次直通记为绿格，重试或备用站连通记为黄格；本机断网等未确认样本与恢复探针不计入分母。</p>
+                  <p className="cl-formula-eq">连通率 = 连通次数（绿 + 黄）÷ 常规有效采样总次数 × 100%</p>
+                  {qStats?.samples > 0 ? (
+                    <p className="cl-formula-live">
+                      本线：{qStats.passed} ÷ {qStats.samples} = <strong>{qStats.rate}%</strong>
+                      <span>（直通 {qStats.first_passed} · 重试 {qStats.retry_passed}）</span>
+                    </p>
+                  ) : (
+                    <p className="cl-formula-live"><span>暂无足够的近 7 天常规采样。</span></p>
+                  )}
+                </section>
+
+                <section className="cl-help-card">
+                  <h3>监控质量分（近 7 天，0–100）</h3>
+                  <p>权重：连通表现 40（重试按 {qStats?.retry_credit ?? 0.7} 折算）· 延迟波动 20 · IP 稳定 20 · 平均延迟 10 · 断线 10；有测速记录时测速占 10%，且最终不超过连通率上限。至少 6 次采样且跨满 30 分钟后出分。</p>
+                  {b?.parts ? (
+                    <div className="cl-formula-list">
+                      {qualityParts.map(([id, label, full]) => {
+                        const part = b.parts[id];
+                        return <div className="cl-formula-row" key={id}>
+                          <span>{label}</span>
+                          <strong>{part ? `${Number(part[0].toFixed(2))} / ${part[1]}` : `— / ${full}`}</strong>
+                        </div>;
+                      })}
+                      {b.speed_score != null && (
+                        <div className="cl-formula-row">
+                          <span>下载速度分（10%）</span>
+                          <strong>{Number(b.speed_score.toFixed(1))} / 100</strong>
+                        </div>
+                      )}
+                      <div className="cl-formula-row is-total">
+                        <span>质量分（上限 {b.cap}）</span>
+                        <strong>{qStats.score} 分</strong>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="cl-formula-live"><span>当前采样不足，暂未生成质量分。</span></p>
+                  )}
+                </section>
+
+                <section className="cl-help-card">
+                  <h3>综合分（0–100）</h3>
+                  <p className="cl-formula-eq">综合分 = (纯净度 × 2 + 监控质量) ÷ 3</p>
+                  {qRating?.overall != null && qStats?.score != null && (
+                    <p className="cl-formula-live">
+                      本线：({qRating.purity} × 2 + {qStats.score}) ÷ 3 = <strong>{qRating.overall} 分</strong>
+                    </p>
+                  )}
+                </section>
+
+                <section className="cl-help-card">
+                  <h3>纯净度与分级（0–100）</h3>
+                  <p>纯净度 = 100 − IPPure 风险分。
+                    {hasScore && <strong className="purity-example">100 − {latest.score} = {purity} 分</strong>}
+                  </p>
+                  <div className="production-tiers">{purityTiers.map(({min, label}, index) => (
+                    <React.Fragment key={min}>
+                      <span>{min} ≤ 纯净度 {index === 0 ? '≤ 100' : `< ${purityTiers[index - 1].min}`}</span>
+                      <strong>{label}</strong>
+                    </React.Fragment>
+                  ))}</div>
+                </section>
+
                 <details className="cl-disclosure">
                   <summary><span>Ping0 与 Claude 说明</span><ChevronDown size={14}/></summary>
                   <p>Ping0 参考分 = 100 − 网页风险百分数；Claude 信用来自 Net.Coffee。两项均仅作参考，不参与综合排名。</p>
                 </details>
-              </div>
-            )}
+              </div>;
+            })()}
           </>}
         </div>
 
@@ -447,7 +511,7 @@ export default function Dialogs({
     </>;
   }
 
-  const planOpen = modal?.kind === 'settings' && settingsTab === 'plan';
+  const planOpen = modal?.kind === 'settings' && settingsTab === 'general';
   const savePlanOnClose = modal?.kind === 'settings' && (planOpen || automatic !== !state?.settings?.paused ||
     profiles.some(p => Boolean(p.enabled) !== enabled.includes(p.id)));
   const startupChanged = modal?.kind === 'settings' && startupMode !== null && startupDraft !== startupMode;
@@ -520,21 +584,7 @@ export default function Dialogs({
         {settingsTab === 'update' && <AppUpdatePanel state={state} refresh={refresh} unsaved={needsSave || blockUpdate}/>}
       </div>}
 
-      {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-startup" aria-labelledby="settings-tab-startup" hidden={settingsTab !== 'startup'}>
-        {startupError ? <p className="production-error" role="alert">{startupError}</p> :
-          startupMode === null ? <p className="r-note">读取中…</p> :
-          <fieldset className="startup-options" disabled={!!busy}>
-            <legend>登录 Windows 后</legend>
-            {startupOptions.map(([value, label]) => (
-              <label key={value}>
-                <input type="radio" name="startup" value={value} checked={startupDraft === value} onChange={() => setStartupDraft(value)}/>
-                <span>{label}</span>
-              </label>
-            ))}
-          </fieldset>}
-      </div>}
-
-      {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-plan" aria-labelledby="settings-tab-plan" hidden={settingsTab !== 'plan'}>
+      {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" hidden={settingsTab !== 'general'}>
         <div className="r-setting-label">
           <Switch label="24 小时自动检测" isDisabled={!!busy} value={automatic} onChange={setAutomatic}/>
           <span>{automatic ? (enabled.length ? `${enabled.length} 个列表` : '未选列表') : '已暂停'}</span>
@@ -552,6 +602,19 @@ export default function Dialogs({
           </section>
         ))}</div>
         {automatic && !enabled.length && <div className="production-error"><CircleAlert size={15}/><span>请至少勾选一个列表。</span></div>}
+        <div className="production-advanced">
+          {startupError ? <p className="production-error" role="alert">{startupError}</p> :
+            startupMode === null ? <p className="r-note">读取启动设置中…</p> :
+            <fieldset className="startup-options" disabled={!!busy}>
+              <legend>登录 Windows 后</legend>
+              {startupOptions.map(([value, label]) => (
+                <label key={value}>
+                  <input type="radio" name="startup" value={value} checked={startupDraft === value} onChange={() => setStartupDraft(value)}/>
+                  <span>{label}</span>
+                </label>
+              ))}
+            </fieldset>}
+        </div>
         <details className="production-advanced">
           <summary>Ping0 网页助手</summary>
           <p className="r-note">验证后自动回填分数。</p>

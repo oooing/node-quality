@@ -111,7 +111,7 @@ function Plan({data, profiles, onClose, onSave, busy, error}) {
 
 const sortNames = {
   ...scoreOrders,
-  issues: '异常优先', ip: 'IP 变动', recent: '最近检查'
+  issues: '异常优先', recent: '最近检查'
 };
 
 function Calculation({row, days, order, rank}) {
@@ -173,11 +173,19 @@ function DetailsDrawer({row, days, data, onClose, busy, error, probe, order, ran
   }, [busy, onClose]);
 
   const metrics = [
-    ['综合分', units(row.rating?.overall)], ['质量', units(stats.score)], ['纯净度', units(row.rating?.purity)],
-    ['连通率', units(stats.rate, '%')], ['一次连通', units(stats.first, '%')], ['有效采样', units(stats.samples, ' 次')],
-    ['平均延迟', units(stats.mean, ' ms')], ['波动', units(stats.jitter, ' ms')], ['晚间连通', units(stats.peak_rate, '%')],
-    ['晚间延迟', units(stats.peak_ms, ' ms')], ['断线', units(stats.outages, ' 次')], ['IP 变化', stats.comparisons > 0 ? units(stats.changes, ' 次') : '—'],
+    ['综合分', units(row.rating?.overall)],
+    ['质量分', units(stats.score)],
+    ['纯净度', units(row.rating?.purity)],
+    ['连通率', units(stats.rate, '%'), stats.first != null && stats.first !== stats.rate ? `一次 ${stats.first}%` : ''],
+    ['平均延迟', units(stats.mean, ' ms'), stats.jitter != null ? `±${stats.jitter} ms` : ''],
+    ['晚间连通', units(stats.peak_rate, '%'), stats.peak_ms != null ? `${stats.peak_ms} ms` : ''],
   ];
+  const trendSummary = [
+    stats.samples != null ? `采样 ${stats.samples} 次` : '',
+    stats.outages != null ? `断线 ${stats.outages} 次` : '',
+    stats.comparisons > 0 ? `IP 变 ${stats.changes} 次` : '',
+  ].filter(Boolean).join(' · ');
+  const sameIp = Boolean(row.rating?.ip && stats.ip && row.rating.ip === stats.ip);
 
   const {cc, title: cleanTitle} = parseNodeName(row.name);
   return <>
@@ -196,23 +204,37 @@ function DetailsDrawer({row, days, data, onClose, busy, error, probe, order, ran
 
       <div className="cl-insp-body">
         {error && <div role="alert" className="q-warning">{error}</div>}
-        <div className="q-metrics">{metrics.map(([name, value]) => (
-          <div key={name}><small>{name}</small><strong>{value}</strong></div>
+        <div className="q-metrics">{metrics.map(([name, value, sub]) => (
+          <div key={name}>
+            <small>{name}</small>
+            <strong>{value}</strong>
+            {sub && <small className="q-metric-sub">{sub}</small>}
+          </div>
         ))}</div>
 
-        <div>
+        <section className="cl-insp-trend-box" aria-label="连通走势">
+          <div className="cl-insp-trend-head">
+            <h3>连通走势</h3>
+            {trendSummary && <span>{trendSummary}</span>}
+          </div>
           <Trend stats={stats} days={days} data={data} showDates={days !== 1}/>
-          <div style={{marginTop: 8}}><TrendLegend days={data.days}/></div>
-        </div>
+          <TrendLegend days={data.days}/>
+        </section>
 
         <div className="q-facts">
-          <div>评分 IP <strong>{row.rating?.ip || '—'}</strong><small>{row.rating ? `${fmt(row.rating.checked_at)}${row.rating.review ? ' · 待复查' : ''}` : ''}</small></div>
-          <div>监控出口 <strong>{stats.ip || '未获取'}</strong>{stats.ip && <small>{fmt(stats.ip_at)}</small>}</div>
-          {row.rating?.different_exit && <p className="q-warning">评分 IP 与监控出口不同，纯净度沿用上次评分。</p>}
-          <div>下载中位数 <strong>{units(stats.speed_median, ' Mbps')}</strong>
-            <small>{stats.speed_count ? `${stats.speed_count} 次 · 最近 ${units(stats.speed, ' Mbps')} · ${fmt(stats.speed_at)}` : '暂无测速'}</small>
-            {stats.speed_range && <small> · 范围 {stats.speed_range.join(' – ')} Mbps</small>}
-          </div>
+          {sameIp ? (
+            <div>出口 IP <strong>{stats.ip}</strong><small>评分 {fmt(row.rating.checked_at)}{row.rating.review ? ' · 待复查' : ''}</small></div>
+          ) : <>
+            <div>评分 IP <strong>{row.rating?.ip || '—'}</strong><small>{row.rating ? `${fmt(row.rating.checked_at)}${row.rating.review ? ' · 待复查' : ''}` : ''}</small></div>
+            <div>监控出口 <strong>{stats.ip || '未获取'}</strong>{stats.ip && <small>{fmt(stats.ip_at)}</small>}</div>
+            {row.rating?.different_exit && <p className="q-warning">评分 IP 与监控出口不同，纯净度沿用上次评分。</p>}
+          </>}
+          {stats.speed_count > 0 && (
+            <div>下载中位数 <strong>{units(stats.speed_median, ' Mbps')}</strong>
+              <small>{`${stats.speed_count} 次 · 最近 ${units(stats.speed, ' Mbps')} · ${fmt(stats.speed_at)}`}</small>
+              {stats.speed_range && <small> · 范围 {stats.speed_range.join(' – ')} Mbps</small>}
+            </div>
+          )}
           {stats.last && <div>上次检查 <strong>{stats.last.note || statuses[stats.last.status]}</strong><small>{fmt(stats.last.at)}</small></div>}
         </div>
 
@@ -240,16 +262,19 @@ function DetailsDrawer({row, days, data, onClose, busy, error, probe, order, ran
   </>;
 }
 
-function RouteMenu({id, notify, children}) {
+function RouteMenu({id, notify, onFailoverChange, children}) {
   const [opened, setOpened] = useState(false);
   const entry = useFailoverEntry(opened ? id : null, notify);
   return <ContextMenu label="线路操作" menuWidth={232} onOpenChange={setOpened}
-    items={[{label: entry.label, icon: <GitBranch size={15}/>, description: entry.description, isDisabled: entry.isDisabled, onClick: entry.add}]}>
+    items={[{
+      label: entry.label, icon: <GitBranch size={15}/>, isDisabled: entry.isDisabled,
+      onClick: async () => { if (await entry.add()) onFailoverChange?.(); }
+    }]}>
     <div className="q-item">{children}</div>
   </ContextMenu>;
 }
 
-const QualityList = memo(function QualityList({rows, data, days, selected, open, onFavorite, favoritePending, empty, order, notify}) {
+const QualityList = memo(function QualityList({rows, data, days, selected, open, onFavorite, favoritePending, empty, order, notify, failoverRoleById, onFailoverChange}) {
   return <div className="q-table">
     <div className="q-cols q-labels">
       <span>线路</span>
@@ -258,7 +283,6 @@ const QualityList = memo(function QualityList({rows, data, days, selected, open,
       <span className={order === 'purity' ? 'q-sorted' : ''} title={purityHint}>纯净</span>
       <span>连通</span>
       <span>延迟</span>
-      <span>IP 变</span>
       <TrendHeader days={days} data={data}/>
       <span/>
     </div>
@@ -269,7 +293,8 @@ const QualityList = memo(function QualityList({rows, data, days, selected, open,
       const purityTip = rating?.different_exit ? '评分 IP 与监控出口不同' : rating ? `${purityHint} · ${fmt(rating.checked_at)}` : '无有效评分';
       const favoriteLabel = (r.favorite ? '取消收藏 ' : '收藏 ') + r.name;
       const {cc, title} = parseNodeName(r.name);
-      return <RouteMenu key={r.id} id={r.id} notify={notify}>
+      const failoverRole = failoverRoleById?.get(r.id);
+      return <RouteMenu key={r.id} id={r.id} notify={notify} onFailoverChange={onFailoverChange}>
         <button type="button" className="q-heart" aria-pressed={r.favorite} title={favoriteLabel}
           aria-label={favoriteLabel} disabled={favoritePending(r.id)} onClick={() => onFavorite(r)}>
           <Heart size={15} strokeWidth={1.8} fill={r.favorite ? 'currentColor' : 'none'} aria-hidden="true"/>
@@ -277,7 +302,15 @@ const QualityList = memo(function QualityList({rows, data, days, selected, open,
         <button type="button" className={`q-cols q-row ${selected === r.id ? 'is-selected' : ''}`}
           onClick={() => open(r.id)} aria-label={'查看质量 ' + r.name}>
           <span className="q-route" title={`${r.name} · ${r.profile}`}>
-            <span className="q-route-head"><RegionBadge cc={cc} size="xs"/><strong>{title}</strong></span>
+            <span className="q-route-head">
+              <RegionBadge cc={cc} size="xs"/>
+              <strong>{title}</strong>
+              {failoverRole && (
+                <span className={`cl-b-pill ${failoverRole.primary ? 'is-failover-primary' : 'is-failover'}`} title={failoverRole.title}>
+                  <GitBranch size={10} strokeWidth={2} aria-hidden="true"/>{failoverRole.label}
+                </span>
+              )}
+            </span>
             <small>{r.profile} · {r.minutes}m</small>
           </span>
           <span className={order === 'overall' ? 'q-score' : ''}>{units(rating?.overall)}</span>
@@ -293,7 +326,6 @@ const QualityList = memo(function QualityList({rows, data, days, selected, open,
             {units(s?.mean)}±{units(s?.jitter, 'ms')}
             {s?.speed_median != null && <small className="q-download">↓{s.speed_median}M</small>}
           </span>
-          <span>{s?.comparisons > 0 ? s.changes : '—'}</span>
           <span className="q-graph"><Trend stats={s} days={days} data={data} showDates/></span>
           <ChevronRight size={14} style={{color: 'var(--ink-3)'}}/>
         </button>
@@ -343,7 +375,7 @@ function monitorRows(data, source, metric, query, order) {
   return {monitored, favorites, favoriteSources, metrics, filtered, empty};
 }
 
-export default function Quality({days, setDays, refresh, notify, enabled, profiles, onFavorite, favoritePending}) {
+export default function Quality({days, setDays, refresh, notify, enabled, profiles, onFavorite, favoritePending, failoverRoleById, onFailoverChange}) {
   const [view, setView] = useState('nodes');
   const [subscriptionOrder, setSubscriptionOrder] = useState('quality');
   const [data, setData] = useState(null);
@@ -497,7 +529,7 @@ export default function Quality({days, setDays, refresh, notify, enabled, profil
           {data.days === 30 && <TrendLegend days={data.days}/>}
           <QualityList rows={filtered} order={order} empty={empty} notify={notify} selected={selected}
             onFavorite={changeFavorite} favoritePending={favoritePending} data={data} days={data.days}
-            open={open}/>
+            open={open} failoverRoleById={failoverRoleById} onFailoverChange={onFailoverChange}/>
         </>}
       </div>
       <div className="q-view-pane" id="quality-panel-subscriptions" role="tabpanel"

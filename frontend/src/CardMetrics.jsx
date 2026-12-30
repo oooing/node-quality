@@ -11,8 +11,8 @@ export const METRIC_STORAGE_KEY = 'clarity-card-metrics-v1';
 
 export const CARD_METRIC_CATALOG = [
   {id: 'overall', label: '综合', desc: '纯净度 ⅔ + 监控质量 ⅓'},
-  {id: 'rate', label: '连通', desc: '近 7 天监控连通率'},
-  {id: 'latency', label: '延迟', desc: '监控均延迟或单次延迟'},
+  {id: 'rate', label: '连通', desc: '近 7 天常规采样连通率（不含本机断网）'},
+  {id: 'latency', label: '延迟', desc: '近 7 天平均延迟（未监控时为单次延迟）'},
   {id: 'claude', label: 'Claude', desc: 'Claude 出口信任度'},
   {id: 'purity', label: '纯净', desc: 'IPPure 出口纯净度'},
   {id: 'qscore', label: '质量', desc: '近 7 天综合稳定性'},
@@ -40,9 +40,14 @@ export function saveCardMetrics(ids) {
   catch { /* ignore */ }
 }
 
-/** 计算某个指标在指定节点上的极简 2 行展示值：{ label, value, tone } */
+/** 计算某个指标在指定节点上的极简 2 行展示值：{ label, value, tone, desc } */
 export function resolveCardMetric(id, {node, qRow, conn, queued}) {
-  const meta = CATALOG_BY_ID[id] || {label: id};
+  const meta = CATALOG_BY_ID[id] || {label: id, desc: ''};
+  const out = resolveRawMetric(id, meta, {node, qRow, conn, queued});
+  return {...out, desc: meta.desc || ''};
+}
+
+function resolveRawMetric(id, meta, {node, qRow, conn, queued}) {
   const stats = qRow?.stats;
   const rating = qRow?.rating;
   const purity = (node.rating_state === 'ip_changed' || node.rating_state === 'connection_failed')

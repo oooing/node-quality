@@ -3,7 +3,6 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import Quality from './Quality.jsx';
 import {Trend} from './QualityTrend.jsx';
 import AIFailover from './AIFailover.jsx';
-import {ShadowrocketLink} from './Shadowrocket.jsx';
 import Tasks from './Tasks.jsx';
 import {GitHubLink, UpdateNotice} from './AppUpdate.jsx';
 import Dialogs from './Dialogs.jsx';
@@ -11,7 +10,7 @@ import {
   CardMetricsDialog, loadCardMetrics, saveCardMetrics, resolveCardMetric
 } from './CardMetrics.jsx';
 import {
-  Activity, GitBranch, Layers, Search, Star, Folder, RefreshCw, Settings, QrCode,
+  Activity, GitBranch, Layers, Search, Star, Folder, RefreshCw, Settings,
   SlidersHorizontal, ChevronDown, ChevronRight, X, Check, Plus, WifiOff
 } from 'lucide-react';
 import {
@@ -28,9 +27,9 @@ function latestJob(s, n) { return s.ping0_jobs?.filter(j => j.node_id === n.id &
 
 function LineCard({
   node: n, best, state, selected, canSwitch, switching,
-  qRow, qualityData, cardMetrics,
+  qRow, qualityData, cardMetrics, failoverRole,
   onFavorite, onDetail, onCheck, onSwitch, onMenu,
-  onAddFailover, failoverBusy, refresh, isInspected
+  onAddFailover, onOpenFailover, failoverBusy, refresh, isInspected
 }) {
   const pending = pendingIds(state);
   const active = state.activity.active_id === n.id;
@@ -46,11 +45,10 @@ function LineCard({
   const {cc, title} = parseNodeName(n.name);
   const qStats = qRow?.stats;
   const hasTrend = Boolean(qualityData && qStats && (qRow?.minutes || qStats.samples > 0 || qStats.last));
-  const showIpSummary = !cardMetrics.includes('ip_changes') && qStats && qStats.comparisons > 0;
   const resolved = cardMetrics.map(id => ({id, ...resolveCardMetric(id, {node: n, qRow, conn, queued})}));
 
   return <article
-    className={`r-card cl-card-b ${best ? 'r-best' : ''} ${selected ? 'r-current' : ''} ${active ? 'checking' : ''} ${isInspected ? 'is-selected' : ''}`}
+    className={`r-card cl-card-b ${best ? 'r-best' : ''} ${selected ? 'r-current' : ''} ${active ? 'checking' : ''} ${isInspected ? 'is-selected' : ''} ${n.missing ? 'is-missing' : ''}`}
     data-node={n.id}
     data-line={n.id}
     tabIndex={0}
@@ -71,28 +69,41 @@ function LineCard({
         </h3>
         {selected && <span className="cl-b-pill is-using">使用中</span>}
         {!selected && best && <span className="cl-b-pill is-best">首选</span>}
+        {failoverRole && (
+          <span className={`cl-b-pill ${failoverRole.primary ? 'is-failover-primary' : 'is-failover'}`} title={failoverRole.title}>
+            <GitBranch size={10} strokeWidth={2} aria-hidden="true"/>{failoverRole.label}
+          </span>
+        )}
         {active && <span className="cl-b-pill is-using">检测中</span>}
       </div>
 
       <div className="cl-b-ops" onClick={e => e.stopPropagation()}>
-        <div className="cl-hover-tools">
-          <IB label={`${n.favorite ? '取消收藏' : '收藏'} ${n.name}`} icon={Star}
-            aria-pressed={!!n.favorite} className={n.favorite ? 'is-favorite' : ''}
-            onClick={() => onFavorite(n)}/>
-          <IB label={`检测 ${n.name}`} icon={RefreshCw} data-action="check"
-            isDisabled={queued || !canDetect(n)} isLoading={active}
-            onClick={() => onCheck(n)}/>
-          {canDetect(n) && <IB label={`加入 AI 主备 ${n.name}`} icon={GitBranch}
-            isDisabled={failoverBusy} onClick={() => onAddFailover(n)}/>}
-        </div>
-        {selected ? (
-          <span className="cl-b-using-text">当前</span>
-        ) : canSwitch && canDetect(n) ? (
-          <button type="button" className="cl-use-btn" data-action="switch"
-            disabled={!!switching} onClick={() => onSwitch(n)}>
-            {switching === n.id ? '换用中…' : '换用'}
-          </button>
-        ) : null}
+        {n.missing ? (
+          <button type="button" className="cl-remove-btn" onClick={() => onFavorite(n)}>移除</button>
+        ) : <>
+          <div className="cl-hover-tools">
+            <IB label={`${n.favorite ? '取消收藏' : '收藏'} ${n.name}`} icon={Star}
+              aria-pressed={!!n.favorite} className={n.favorite ? 'is-favorite' : ''}
+              onClick={() => onFavorite(n)}/>
+            <IB label={`检测 ${n.name}`} icon={RefreshCw} data-action="check"
+              isDisabled={queued || !canDetect(n)} isLoading={active}
+              onClick={() => onCheck(n)}/>
+            {canDetect(n) && <IB
+              label={failoverRole ? `${failoverRole.title}，点击前往管理` : `加入 AI 主备 ${n.name}`}
+              icon={GitBranch}
+              className={failoverRole ? 'is-in-failover' : ''}
+              isDisabled={failoverBusy}
+              onClick={() => failoverRole ? onOpenFailover() : onAddFailover(n)}/>}
+          </div>
+          {selected ? (
+            <span className="cl-b-using-text">当前</span>
+          ) : canSwitch && canDetect(n) ? (
+            <button type="button" className="cl-use-btn" data-action="switch"
+              disabled={!!switching} onClick={() => onSwitch(n)}>
+              {switching === n.id ? '换用中…' : '换用'}
+            </button>
+          ) : null}
+        </>}
       </div>
     </div>
 
@@ -105,7 +116,7 @@ function LineCard({
         <div className="cl-b-kpis"
           style={{gridTemplateColumns: `repeat(${resolved.length}, minmax(0, 1fr))`}}>
           {resolved.map(m => (
-            <span key={m.id} className="cl-b-kpi">
+            <span key={m.id} className="cl-b-kpi" title={m.desc}>
               <span className="cl-b-kpi-label">{m.label}</span>
               <strong className={`cl-b-kpi-val ${m.tone ? 'is-' + m.tone : ''}`}>{m.value}</strong>
             </span>
@@ -116,25 +127,15 @@ function LineCard({
 
     {job && n.rating_state !== 'ip_changed' && <PingFeedback key={job.job_id} job={job} onSaved={refresh}/>}
 
-    <div className="cl-b-bar-foot">
-      {hasTrend ? (
-        <>
+    {!n.missing && (
+      <div className="cl-b-bar-foot">
+        {hasTrend ? (
           <Trend stats={qStats} days={7} data={qualityData} className="cl-card-trend" stopClick/>
-          {showIpSummary && (
-            <button type="button"
-              className={`cl-b-ip ${qStats.changes === 0 ? 'is-stable' : ''}`}
-              title="查看详情与 IP 变化历史"
-              onClick={e => { e.stopPropagation(); onDetail(n); }}>
-              {qStats.changes === 0 ? 'IP 稳定' : `IP 变 ${qStats.changes}`}
-            </button>
-          )}
-        </>
-      ) : (
-        <span className="cl-b-no-monitor">
-          未开启长期监控 · 点击查看详情
-        </span>
-      )}
-    </div>
+        ) : (
+          <span className="cl-b-no-monitor">未开启长期监控 · 点击查看详情</span>
+        )}
+      </div>
+    )}
   </article>;
 }
 
@@ -156,6 +157,7 @@ export default function App() {
   const [linesExpanded, setLinesExpanded] = useState(true);
   const [query, setQuery] = useState('');
   const [others, setOthers] = useState(false);
+  const [missingFavsOpen, setMissingFavsOpen] = useState(false);
   const [modal, setModal] = useState(null);
   const [toast, setToast] = useState('');
   const [pending, setPending] = useState(new Set());
@@ -165,6 +167,30 @@ export default function App() {
   const [switching, setSwitching] = useState(null);
   const [cardMetrics, setCardMetrics] = useState(loadCardMetrics);
   const [qualityData, setQualityData] = useState(null);
+  const [failoverIds, setFailoverIds] = useState([]);
+
+  const refreshFailover = useCallback(async () => {
+    try {
+      const res = await api('/api/ai-failover', {}, {signal: AbortSignal.timeout(8000)});
+      if (Array.isArray(res?.ids)) setFailoverIds(res.ids);
+    } catch { /* 读取主备清单失败不影响主列表 */ }
+  }, []);
+
+  useEffect(() => {
+    if (view === 'lines' || view === 'favorites' || view === 'quality') refreshFailover();
+  }, [view, refreshFailover]);
+
+  const failoverRoleById = useMemo(() => {
+    const map = new Map();
+    failoverIds.forEach((id, index) => {
+      map.set(id, {
+        label: index === 0 ? '主线' : `备 ${index}`,
+        primary: index === 0,
+        title: index === 0 ? '已加入 AI 主备 · 主线' : `已加入 AI 主备 · 备 ${index}`,
+      });
+    });
+    return map;
+  }, [failoverIds]);
 
   const updateCardMetrics = useCallback(next => {
     setCardMetrics(next);
@@ -326,6 +352,7 @@ export default function App() {
       if (!preview?.revision) throw new Error(preview?.error || '暂不能加入 AI 主备');
       const saved = await api('/api/ai-failover', {action: 'append', node_id: n.id, revision: preview.revision});
       notify(saved.role === '主线' ? '已加入 AI 主备（主线），请再添加备用线路' : `已加入 AI 主备 · ${saved.role}`);
+      await refreshFailover();
     } catch (e) {
       notify(e.message);
     } finally {
@@ -405,10 +432,16 @@ export default function App() {
   const rest = state.nodes.filter(n => !ids.has(n.id) && matches(n));
 
   const favoriteGroups = new Map();
+  const missingFavorites = [];
   if (view === 'favorites') {
     for (const node of [...state.favorites].reverse()) {
+      if (!matches(node)) continue;
+      if (node.missing) {
+        missingFavorites.push(node);
+        continue;
+      }
       if (!favoriteGroups.has(node.profile_id)) favoriteGroups.set(node.profile_id, []);
-      if (matches(node)) favoriteGroups.get(node.profile_id).push(node);
+      favoriteGroups.get(node.profile_id).push(node);
     }
   }
   const visibleGroups = [...favoriteGroups.values()].filter(nodes => nodes.length);
@@ -458,8 +491,11 @@ export default function App() {
       qRow: qualityById.get(n.id),
       qualityData,
       cardMetrics,
+      failoverRole: failoverRoleById.get(n.id),
       isInspected: modal?.kind === 'detail' && modal.id === n.id,
-      onFavorite, onCheck, onLatency, onSwitch, onPing, onAddFailover, refresh,
+      onFavorite, onCheck, onLatency, onSwitch, onPing, onAddFailover,
+      onOpenFailover: () => navigate('failover'),
+      refresh,
       pingPending: pending.has('ping:' + n.id),
       failoverBusy: pending.has('failover:' + n.id),
       onDetail: (node, tab = 'history') => setModal({kind: 'detail', id: node.id, tab}),
@@ -522,7 +558,6 @@ export default function App() {
           监控{state.settings.quality?.enabled && <span className="q-running" aria-label="已开启"/>}
         </B>
         <B label="AI 主备" variant="ghost" icon={GitBranch} aria-current={view === 'failover' ? 'page' : undefined} onClick={() => navigate('failover')}>AI 主备</B>
-        <B label="小火箭" variant="ghost" icon={QrCode} aria-haspopup="dialog" onClick={() => setModal({kind: 'mobile-link'})}>小火箭</B>
       </nav>
 
       <div className="production-source-manage">
@@ -541,12 +576,13 @@ export default function App() {
         <AIFailover days={days} setDays={setDays} onEditing={setEditingOrder} notify={notify}/>
       ) : view === 'quality' ? (
         <Quality days={days} setDays={setDays} refresh={refresh} notify={notify} enabled={state.settings.quality?.enabled}
-          profiles={state.profiles} onFavorite={onFavorite} favoritePending={favoritePending}/>
+          profiles={state.profiles} onFavorite={onFavorite} favoritePending={favoritePending}
+          failoverRoleById={failoverRoleById} onFailoverChange={refreshFailover}/>
       ) : <>
         <header className="r-header">
           <h1>
             <strong title={view === 'favorites' ? '收藏' : current?.name}>{view === 'favorites' ? '收藏' : current?.name || '添加线路'}</strong>
-            <span>{view === 'favorites' ? `${state.favorites.length} 条` : current ? `${state.nodes.length} 条` : ''}</span>
+            <span>{view === 'favorites' ? `${state.favorites.length} 条 · 近 7 天统计` : current ? `${state.nodes.length} 条` : ''}</span>
           </h1>
           <div className="r-header-tools">
             <div className="r-search">
@@ -575,6 +611,7 @@ export default function App() {
               <div className="r-section-head">
                 <div className="production-recommendation-head">
                   <h2>推荐 <span>{recommended.length}</span></h2>
+                  <span className="cl-window-note" title="卡片指标与底部 28 格走势条均按近 7 天监控统计（每天 4 格，每格 6 小时）">近 7 天统计</span>
                   {bestNote && <span className="cl-status-tag warn">{bestNote}</span>}
                 </div>
                 <div className="cl-filter-chips">
@@ -617,6 +654,14 @@ export default function App() {
                     <div className="r-grid">{nodes.map(n => <LineCard key={n.id} {...lineProps(n, false)}/>)}</div>
                   </section>
                 ))}
+                {missingFavorites.length > 0 && (
+                  <section className="r-other">
+                    <B variant="ghost" icon={missingFavsOpen ? ChevronDown : ChevronRight} aria-expanded={missingFavsOpen} onClick={() => setMissingFavsOpen(x => !x)}>
+                      已失效线路 ({missingFavorites.length})
+                    </B>
+                    {missingFavsOpen && <div id="missing-favorites-grid" className="r-grid">{missingFavorites.map(n => <LineCard key={n.id} {...lineProps(n, false)}/>)}</div>}
+                  </section>
+                )}
               </div>
             ) : (
               <div id="candidates" className="r-grid">
@@ -624,7 +669,7 @@ export default function App() {
               </div>
             )}
 
-            {!(view === 'favorites' ? visibleGroups.length : recommended.length) && (
+            {!(view === 'favorites' ? (visibleGroups.length || missingFavorites.length) : recommended.length) && (
               <div className="r-empty">
                 <Search size={20}/>
                 <h3>{view === 'favorites' ? '暂无匹配收藏' : '暂无推荐线路'}</h3>
@@ -646,9 +691,7 @@ export default function App() {
       </>}
     </div>
 
-    {modal?.kind === 'mobile-link' ? (
-      <ShadowrocketLink close={() => setModal(null)} onManage={() => navigate('failover')}/>
-    ) : modal?.kind === 'card-metrics' ? (
+    {modal?.kind === 'card-metrics' ? (
       <CardMetricsDialog metrics={cardMetrics} onChange={updateCardMetrics} onClose={() => setModal(null)}/>
     ) : (
       <Dialogs

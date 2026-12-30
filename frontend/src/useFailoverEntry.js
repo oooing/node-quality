@@ -34,7 +34,6 @@ export function useFailoverEntry(id, notify) {
 
   return {
     label: preview?.error || '加入 AI 主备',
-    description: preview?.role ? preview.target + ' · ' + preview.role + ' · 仅保存' : undefined,
     isDisabled: !preview?.revision,
     add
   };

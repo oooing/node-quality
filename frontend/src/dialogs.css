@@ -175,6 +175,56 @@
 }
 .purity-example { display: block; margin-top: 4px; color: var(--ink); font-weight: 600; }
 .r-risk-help { display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; line-height: 1.65; color: var(--ink-2); }
+.cl-help-card {
+  background: var(--surface-subtle);
+  border-radius: var(--r-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cl-help-card h3 { font-size: 12.5px; font-weight: 650; color: var(--ink); }
+.cl-help-card code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  background: rgba(15, 23, 42, 0.06);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.cl-formula-eq {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  padding: 6px 9px;
+}
+.cl-formula-live { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.cl-formula-live strong { color: var(--ink); font-weight: 650; }
+.cl-formula-live span { color: var(--ink-3); }
+.cl-formula-list {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  padding: 4px 10px;
+}
+.cl-formula-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.cl-formula-row:last-child { border-bottom: 0; }
+.cl-formula-row strong { color: var(--ink); font-weight: 600; }
+.cl-formula-row.is-total { font-weight: 650; color: var(--ink); }
+.cl-formula-row.is-total strong { color: var(--accent); font-weight: 700; }
 .r-detail-change {
   background: var(--warn-bg);
   color: var(--warn);

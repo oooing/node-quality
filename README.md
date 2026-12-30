@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/0e4eb10d-0dfc-4529-bd62-d123343f4b71
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe"><img src="./docs/media/download.zh-CN.png" alt="下载 Windows x64 版" width="208" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe"><img src="./docs/media/download.zh-CN.png" alt="下载 Windows x64 版" width="208" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">V0.9.3 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">使用指南</a> · <a href="https://github.com/oooing/node-quality/issues">反馈问题</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">V0.9.4 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">使用指南</a> · <a href="https://github.com/oooing/node-quality/issues">反馈问题</a></p>
 
 ## 28 ms 的线路，晚上还稳吗？
 
@@ -94,4 +94,4 @@ https://github.com/user-attachments/assets/0e4eb10d-0dfc-4529-bd62-d123343f4b71
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe">下载 Windows x64 版</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">更新记录</a> · <a href="./docs/guide.zh-CN.md#运行与构建">从源码构建</a> · <a href="./LICENSE">开源许可 · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe">下载 Windows x64 版</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">更新记录</a> · <a href="./docs/guide.zh-CN.md#运行与构建">从源码构建</a> · <a href="./LICENSE">开源许可 · GPL-3.0</a></p>

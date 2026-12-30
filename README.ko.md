@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/df652c78-94be-4622-be0d-5368b4b21786
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe"><img src="./docs/media/download.ko.png" alt="Windows x64 다운로드" width="208" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe"><img src="./docs/media/download.ko.png" alt="Windows x64 다운로드" width="208" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">V0.9.3 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">사용 가이드(중국어)</a> · <a href="https://github.com/oooing/node-quality/issues">문제 신고</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">V0.9.4 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">사용 가이드(중국어)</a> · <a href="https://github.com/oooing/node-quality/issues">문제 신고</a></p>
 
 ## 지연 시간이 28ms인 회선, 밤에도 안정적일까요?
 
@@ -94,4 +94,4 @@ Windows 10 또는 11 x64와 별도의 구독이나 노드 설정이 필요합니
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe">Windows x64 다운로드</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">릴리스 노트</a> · <a href="./docs/guide.zh-CN.md#运行与构建">소스에서 빌드(중국어)</a> · <a href="./LICENSE">라이선스 · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe">Windows x64 다운로드</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">릴리스 노트</a> · <a href="./docs/guide.zh-CN.md#运行与构建">소스에서 빌드(중국어)</a> · <a href="./LICENSE">라이선스 · GPL-3.0</a></p>
