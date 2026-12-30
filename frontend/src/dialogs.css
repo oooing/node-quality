@@ -36,7 +36,8 @@
 .r-setting-label h3 { font-size: 13px; font-weight: 600; }
 .r-setting-label span, .r-setting-label small { font-size: 12px; font-weight: 450; color: var(--ink-3); }
 
-.production-risk-input { display: flex; align-items: center; gap: 8px; max-width: 160px; margin-bottom: 10px; }
+.production-risk-input { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.production-risk-input > span { white-space: nowrap; flex-shrink: 0; color: var(--ink-3); font-size: 13px; }
 .production-dialog #production-risk {
   font: inherit;
   color: var(--ink);
@@ -45,8 +46,8 @@
   background: var(--surface);
   height: 32px;
   padding: 0 10px;
-  width: 100%;
-  min-width: 0;
+  width: 96px;
+  flex: 0 0 96px;
 }
 .r-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
 .r-presets > .astryx-button { flex: 1; min-width: 72px; }

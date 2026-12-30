@@ -205,6 +205,36 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(tomorrow['samples'], 3)
         self.assertEqual(tomorrow['trend'][-4:], [0]*4)
 
+    def test_cancelled_overview_stops_between_routes_and_never_returns_partial_rankings(self):
+        self.service.subscriptions.add('Second', text=yaml.safe_dump({'proxies': [proxy('Tokyo')]}))
+        cancelled = Mock(side_effect=[False, True])
+        with patch.object(self.monitor, 'summary', wraps=self.monitor.summary) as summarize_route:
+            self.assertIsNone(self.monitor.overview(30, cancelled=cancelled))
+            self.assertEqual(summarize_route.call_count, 1)
+        self.assertEqual(len(self.monitor.overview(30)['rows']), 2)
+
+    def test_calendar_cache_rolls_over_at_midnight_and_refreshes_changed_rows(self):
+        midnight = 21000 * DAY - 8 * 3600
+        now = midnight + 12 * 3600
+        sample = {'status': 'up', 'first': True, 'note': ''}
+        for at in (midnight - 29 * DAY, midnight - 6 * DAY, now - DAY + 30, now):
+            self.monitor.save(self.node, sample, at, 5)
+
+        with patch('quality.summarize', wraps=summarize) as calculate:
+            for days in (7, 30, 1):
+                self.monitor.summary(self.node, days, now)
+            self.assertEqual(calculate.call_count, 3)
+            for days in (7, 30):
+                self.monitor.summary(self.node, days, now + 60)
+            self.assertEqual(calculate.call_count, 3)
+            self.assertEqual(self.monitor.summary(self.node, 1, now + 60)['samples'], 1)
+            self.assertEqual(calculate.call_count, 4)
+
+        self.monitor.save(self.node, sample, now + 600, 5)
+        for days, count in ((7, 4), (30, 5)):
+            self.assertEqual(self.monitor.summary(self.node, days, now + 600)['samples'], count)
+            self.assertEqual(self.monitor.summary(self.node, days, midnight + DAY)['samples'], count - 1)
+
     def test_period_rollup_and_score_explanation(self):
         self.plan()
         now = time.time()

@@ -1,4 +1,5 @@
 """Lightweight, per-route monitoring. Only the existing serial worker can dial a route."""
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import json
 from statistics import mean, median, pstdev
@@ -396,19 +397,23 @@ class QualityMonitor:
                             old_id, node['profile_id']))
         self.cache.clear()
 
-    def summary(self, node, days, now, detail=False):
+    def summary(self, node, days, now, detail=False, *, db=None):
         key = node['id']
         clock = self.timer(node)
         if not clock and not detail and node.get('config') and digest(node['config']) != node['fingerprint']:
             return None
         route = quality_route(node)
         cache_key = (key, days)
-        revision = (route, node['fingerprint'], clock.get('last'), int(now // 60))
+        # Only 24h slides every minute. The two calendar windows move at
+        # Beijing midnight. A new sample still invalidates its own route immediately.
+        end = trend_end(days, now)
+        window = int(now // 60) if days == 1 else end
+        revision = (route, node['fingerprint'], clock.get('last'), window)
         cached = self.cache.get(cache_key)
         if not detail and cached and cached[0] == revision:
             return cached[1]
-        start = trend_end(days, now) - DAY * days
-        with self.store.connect() as db:
+        start = end - DAY * days
+        with (self.store.connect() if db is None else nullcontext(db)) as db:
             previous = None
             if detail:
                 # Recognize a change on the first sample without scoring the preceding observation.
@@ -461,17 +466,18 @@ class QualityMonitor:
         now = time.time()
         plan = self.plan
         result = {}
-        for node in nodes:
-            minutes = interval(plan, node, favorites)
-            if not minutes:
-                continue
-            stats = self.summary(node, 7, now) or {}
-            last = stats.get('last') or {}
-            fresh = plan['enabled'] and now - last.get('at', 0) <= max(1800, minutes * 120)
-            result[node['id']] = {'minutes': minutes, 'score': stats.get('score'),
-                                  'status': last.get('status') if fresh else None,
-                                  'fresh': bool(fresh and last.get('status') != 'unknown'),
-                                  'changes': stats.get('changes', 0)}
+        with self.store.connect() as db:
+            for node in nodes:
+                minutes = interval(plan, node, favorites)
+                if not minutes:
+                    continue
+                stats = self.summary(node, 7, now, db=db) or {}
+                last = stats.get('last') or {}
+                fresh = plan['enabled'] and now - last.get('at', 0) <= max(1800, minutes * 120)
+                result[node['id']] = {'minutes': minutes, 'score': stats.get('score'),
+                                      'status': last.get('status') if fresh else None,
+                                      'fresh': bool(fresh and last.get('status') != 'unknown'),
+                                      'changes': stats.get('changes', 0)}
         return result
 
     @staticmethod
@@ -479,7 +485,7 @@ class QualityMonitor:
         regular = timer.get('regular', 0) + minutes * 60
         return min(regular, timer.get('retry', regular))
 
-    def overview(self, days, key=None, *, include_all=False):
+    def overview(self, days, key=None, *, include_all=False, cancelled=None):
         if days not in (1, 7, 30):
             raise PanelError('请选择 24 小时、7 天或 30 天。')
         now = time.time()
@@ -493,24 +499,27 @@ class QualityMonitor:
         histories = self.store.histories(pending) if pending else {}
         checked = datetime.fromtimestamp(now, ZONE)
         rows = []
-        for n in self.service.subscriptions.nodes():
-            if key and n['id'] != key:
-                continue
-            minutes = interval(plan, n, favorites)
-            timer = self.timer(n)
-            info = {'id': n['id'], 'name': n['name'], 'profile_id': n['profile_id'],
-                    'profile': profiles.get(n['profile_id'], ''), 'unsupported': n.get('unsupported'),
-                    'favorite': n['id'] in favorites, 'minutes': minutes,
-                    'next_at': max(now, self.due(timer, minutes)) if minutes and plan['enabled'] else None}
-            if minutes or key or include_all:
-                info['stats'] = self.summary(n, days, now, detail=bool(key))
-                node_id = n['id']
-                observed = next((r.get('observed_ip') or r.get('ip') for r in histories.get(node_id, [])
-                                 if r.get('fingerprint') == n['fingerprint']
-                                 and (r.get('observed_ip') or r.get('status') == 'ok')), None)
-                info['rating'] = monitor_rating(n, latest.get(node_id), attempts.get(node_id),
-                                                observed, info['stats'], checked)
-            rows.append(info)
+        with self.store.connect() as db:
+            for n in self.service.subscriptions.nodes():
+                if key and n['id'] != key:
+                    continue
+                if cancelled and cancelled():
+                    return None
+                minutes = interval(plan, n, favorites)
+                timer = self.timer(n)
+                info = {'id': n['id'], 'name': n['name'], 'profile_id': n['profile_id'],
+                        'profile': profiles.get(n['profile_id'], ''), 'unsupported': n.get('unsupported'),
+                        'favorite': n['id'] in favorites, 'minutes': minutes,
+                        'next_at': max(now, self.due(timer, minutes)) if minutes and plan['enabled'] else None}
+                if minutes or key or include_all:
+                    info['stats'] = self.summary(n, days, now, detail=bool(key), db=db)
+                    node_id = n['id']
+                    observed = next((r.get('observed_ip') or r.get('ip') for r in histories.get(node_id, [])
+                                     if r.get('fingerprint') == n['fingerprint']
+                                     and (r.get('observed_ip') or r.get('status') == 'ok')), None)
+                    info['rating'] = monitor_rating(n, latest.get(node_id), attempts.get(node_id),
+                                                    observed, info['stats'], checked)
+                rows.append(info)
         subscriptions = subscription_ranking(profiles, rows) if not key and not include_all else []
         with self.lock:
             used = self.usage(now)

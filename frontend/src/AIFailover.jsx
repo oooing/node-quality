@@ -247,7 +247,7 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
   const applyDisabled = busy || !hasAnyTarget || (!hasMobile && !hasNas ? localOnlyDisabled : !valid);
 
   return <>
-    <header className="r-header">
+    <header className="r-header ai-view-header">
       <h1>
         <strong>AI 主备</strong>
         <span>{ids.length} / 12</span>

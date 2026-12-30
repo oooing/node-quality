@@ -156,8 +156,11 @@ def main():
                 expect(page.locator('.r-sidebar > .r-nav:first-child')).to_be_visible()
                 expect(page.locator('.r-sidebar .r-brand, .r-sidebar img')).to_have_count(0)
                 expect(page.locator('.r-nav button').first).to_have_accessible_name('线路')
-                current = page.locator('.cl-group-chip')
-                expect(current).to_have_attribute('title', '当前选线：' + lines[1]['name'])
+                # 单个可切换分组不显示换用组菜单，当前线路由卡片标明。
+                expect(page.locator('.cl-group-chip')).to_have_count(0)
+                current = page.locator('#candidates .r-card.r-current')
+                expect(current).to_have_attribute('data-node', lines[1]['id'])
+                expect(current).to_contain_text('使用中')
                 expect(page.locator('#candidates .r-card')).to_have_count(5)
                 assert not page.evaluate('document.documentElement.scrollWidth > document.documentElement.clientWidth')
                 page.screenshot(path=str(output / '01-lines.png'))
@@ -167,7 +170,8 @@ def main():
                 best_card = page.locator(f'.r-card[data-node="{lines[0]["id"]}"]')
                 best_card.locator('[data-action="switch"]').click()
                 expect(page.locator('#toast')).to_contain_text('已换用并保存')
-                expect(current).to_have_attribute('title', '当前选线：' + lines[0]['name'])
+                expect(current).to_have_attribute('data-node', lines[0]['id'])
+                expect(current).to_contain_text('使用中')
                 assert control.calls[-1][1] == lines[0]['id']
                 checks.append('one-click switch verified')
 
@@ -194,6 +198,26 @@ def main():
                 page.locator('.r-nav').get_by_role('button', name='监控').click()
                 expect(page.locator('.q-row')).to_have_count(7)
                 page.screenshot(path=str(output / '03-quality.png'))
+                # A click near the outer edge must count even while a slower period is pending.
+                period = page.get_by_role('group', name='统计时段')
+                bars = page.locator('.q-row').first.locator('.q-trend i')
+                held = []
+                delayed = origin + '/api/quality?days=30'
+                page.route(delayed, lambda route: held.append(route), times=1)
+                with page.expect_request(delayed):
+                    period.click(position={'x': period.bounding_box()['width'] - 2, 'y': 2})
+                expect(period.get_by_role('button', name='30天')).to_have_attribute('aria-pressed', 'true')
+                expect(page.locator('.q-main')).to_have_attribute('aria-busy', 'true')
+                expect(page.locator('.q-view-header h1 [role=status]')).to_contain_text('30 天')
+                period.click(position={'x': 2, 'y': 2})
+                expect(bars).to_have_count(24)
+                held[0].abort()
+                expect(page.locator('.q-main')).to_have_attribute('aria-busy', 'false')
+                period.get_by_role('button', name='30天').click()
+                expect(bars).to_have_count(30)
+                period.get_by_role('button', name='7天').click()
+                expect(bars).to_have_count(28)
+                checks.append('period edge clicks, loading feedback and rapid switching ok')
                 page.locator('.q-row').first.click()
                 q_insp = page.locator('.cl-inspector')
                 expect(q_insp).to_be_visible()
@@ -228,13 +252,17 @@ def main():
                 set_dlg.get_by_role('tab', name='计划').click()
                 set_dlg.get_by_role('tab', name='启动').click()
                 expect(set_dlg).to_contain_text(re.compile('登录 Windows 后|请在 Windows 安装版云鉴中设置开机启动'))
+                # 没有排队或检测任务时，从设置中的记录页查看进度和日志。
+                expect(page.locator('.cl-task-pill')).to_have_count(0)
+                records = set_dlg.get_by_role('tab', name='记录', exact=True)
+                records.click()
+                expect(records).to_have_attribute('aria-selected', 'true')
+                expect(set_dlg.get_by_role('button', name='进度', exact=True)).to_have_attribute('aria-pressed', 'true')
+                log = set_dlg.get_by_role('button', name='日志', exact=True)
+                log.click()
+                expect(log).to_have_attribute('aria-pressed', 'true')
                 set_dlg.get_by_role('button', name='完成').click()
-
-                page.locator('.cl-task-pill').click()
-                task_dlg = page.get_by_role('dialog')
-                expect(task_dlg).to_contain_text('检测记录')
-                task_dlg.get_by_role('button', name='标记已读').click()
-                expect(task_dlg).to_have_count(0)
+                expect(set_dlg).to_have_count(0)
                 checks.append('settings & tasks dialogs ok')
 
                 # 8. 用模拟发布信息验证更新按钮、进度、就绪和取消，不访问 GitHub。

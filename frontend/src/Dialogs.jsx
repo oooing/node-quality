@@ -3,21 +3,22 @@ import {Dialog} from '@astryxdesign/core/Dialog';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Switch} from '@astryxdesign/core/Switch';
 import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
-import {X, Star, GitBranch, RefreshCw, ArrowRight, CircleAlert, FolderOpen, Zap, ChevronDown} from 'lucide-react';
+import {X, Star, GitBranch, RefreshCw, CircleAlert, FolderOpen, Zap, ChevronDown, LayoutGrid} from 'lucide-react';
 import {B, IB, fmt, grade, ClaudeScore, PingFeedback, purityFromRisk, purityHint, purityTiers, pingHint, invertLimit, parseNodeName, RegionBadge} from './shared.jsx';
 import {Trend, TrendLegend} from './QualityTrend.jsx';
 import {useFailoverEntry} from './useFailoverEntry.js';
 import {AppUpdatePanel} from './AppUpdate.jsx';
+import {TasksPanel} from './Tasks.jsx';
 import './dialogs.css';
 
 const preferred = [['HK', '香港'], ['TW', '台湾'], ['JP', '日本'], ['SG', '新加坡'], ['US', '美国']];
-const settingsTabs = [['sources', '线路'], ['plan', '计划'], ['startup', '启动'], ['update', '更新']];
+const settingsTabs = [['sources', '线路'], ['plan', '计划'], ['startup', '启动'], ['logs', '记录'], ['update', '更新']];
 const startupOptions = [
   ['off', '不开机自启'],
   ['window', '开机显示主窗口'],
   ['tray', '开机收进托盘'],
 ];
-const detailTabs = [['history', '概览与历史'], ['changes', 'IP 变化'], ['risk', '换算说明']];
+const detailTabs = [['history', '概览与历史'], ['risk', '换算说明']];
 const defaultPurity = 70;
 const profileName = (state, id) => state?.profiles?.find(p => p.id === id)?.name || '已移除列表';
 
@@ -41,7 +42,8 @@ function Diagnosis({record}) {
 export default function Dialogs({
   modal, setModal, state, api, refresh, notify, operate,
   onCheck, onPing, onLatency, onFavorite, onSwitch, controlFor, switching, onViewSource,
-  qualityById, qualityData, blockUpdate
+  qualityById, qualityData, onConfigureMetrics, blockUpdate,
+  serviceError, receivedAt, tick, onClearQueue, clearQueuePending
 }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
@@ -75,7 +77,6 @@ export default function Dialogs({
   );
   const baseNode = allNodes.find(n => n.id === modal?.id);
   const node = modal?.id && detailState?.node?.id === modal.id ? {...baseNode, ...detailState.node} : baseNode;
-  const changes = allNodes.filter(n => n.ip_alert);
   const profileGroups = [...new Set((state?.profiles || []).map(p => p.origin || '其他来源'))];
   const choices = useMemo(() => {
     const map = new Map(preferred.map(([id, label]) => [id, {id, name: label}]));
@@ -94,11 +95,11 @@ export default function Dialogs({
     setMinPurity(invertLimit(state?.settings?.recommendation?.max_risk ?? 30));
     setRegions(state?.settings?.recommendation?.regions || []);
     setStartupMode(null); setStartupDraft(null); setStartupError('');
-    setSettingsTab(modal.kind === 'settings' && modal.tab === 'update' ? 'update' : 'sources'); setEnabledDraft(null);
+    setSettingsTab(modal.kind === 'settings' && ['update', 'logs', 'plan', 'startup', 'sources'].includes(modal.tab) ? modal.tab : 'sources'); setEnabledDraft(null);
     setAutomatic(!state?.settings?.paused);
     setTab(modal.tab || 'history');
     if (modal.kind === 'detail') { setHistory([]); setPingHistory([]); setHistoryError(''); setNodeQuality(null); }
-  }, [modal?.kind, modal?.id]);
+  }, [modal?.kind, modal?.id, modal?.tab]);
 
   // 右侧检查器 Esc 快捷关闭
   useEffect(() => {
@@ -367,13 +368,6 @@ export default function Dialogs({
 
               {ratingNote && <p className="r-note" style={{marginTop: 0}}>{ratingNote}</p>}
 
-              {node.ip_alert && (
-                <div className="r-detail-change">
-                  <p><b>IP 变</b> {node.ip_alert.previous_ip}<ArrowRight size={13}/><strong>{node.ip_alert.current_ip}</strong></p>
-                  <B variant="secondary" isDisabled={!!busy} onClick={() => task('ack', async () => { await post('/api/ip-ack', {node_id: node.id}, '已确认 IP 变化'); setRetry(x => x + 1); })}>已知晓</B>
-                </div>
-              )}
-
               <Diagnosis record={reason}/>
               {node.latency?.status === 'error' && node.latency.checked_at !== reason?.checked_at && <Diagnosis record={node.latency}/>}
 
@@ -413,16 +407,6 @@ export default function Dialogs({
               </div>
             </>}
 
-            {tab === 'changes' && (node.ip_alert ? (
-              <div className="r-detail-change">
-                <div>
-                  <p>{node.ip_alert.previous_ip}<ArrowRight size={13}/><strong>{node.ip_alert.current_ip}</strong></p>
-                  <small>{fmt(node.ip_alert.checked_at)}</small>
-                </div>
-                <B variant="secondary" isDisabled={!!busy} onClick={() => task('ack', async () => { await post('/api/ip-ack', {node_id: node.id}, '已确认 IP 变化'); setRetry(x => x + 1); })}>已知晓</B>
-              </div>
-            ) : <p className="r-note">没有待确认的 IP 变化。</p>)}
-
             {tab === 'risk' && (
               <div className="r-risk-help">
                 <p><strong>所有指标统一 0–100，越高越好。</strong></p>
@@ -450,6 +434,10 @@ export default function Dialogs({
           <B variant="secondary" isDisabled={!!busy || unavailable || !hasScore || changedIP || pingJob?.status === 'checking'} isLoading={busy === 'ping'} onClick={() => action('ping', onPing)}>
             {pingJob?.status === 'waiting' ? '去验证' : pingJob?.status === 'checking' ? '补测中' : 'Ping0 补测'}
           </B>
+          {onConfigureMetrics && (
+            <IB label="自定义卡片指标" title="自定义卡片指标" icon={LayoutGrid} variant="secondary"
+              isDisabled={!!busy} onClick={() => onConfigureMetrics()}/>
+          )}
           <span className="cl-spacer"/>
           {isUsing ? <span className="cl-status-tag using"><span className="cl-dot blue"/>使用中</span> : (
             <B variant="primary" isDisabled={!canSwitch || !!switching || unavailable} isLoading={switching === node.id} onClick={() => onSwitch?.(node)}>换用</B>
@@ -464,7 +452,7 @@ export default function Dialogs({
     profiles.some(p => Boolean(p.enabled) !== enabled.includes(p.id)));
   const startupChanged = modal?.kind === 'settings' && startupMode !== null && startupDraft !== startupMode;
   const needsSave = savePlanOnClose || startupChanged;
-  const title = {filter: '推荐条件', settings: '设置', changes: 'IP 变化'}[modal?.kind] || node?.name || '操作';
+  const title = {filter: '推荐条件', settings: '设置'}[modal?.kind] || node?.name || '操作';
 
   return <Dialog isOpen={!!modal} onOpenChange={open => !open && !busy && setModal(null)} padding={0}
     width={modal?.kind === 'menu' ? 300 : modal?.kind === 'settings' ? 580 : 520}
@@ -519,6 +507,14 @@ export default function Dialogs({
         ))}</div>
         <p className="r-note">不选即不限地区。仅影响推荐，不隐藏收藏。</p>
       </>}
+
+      {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-logs" aria-labelledby="settings-tab-logs" hidden={settingsTab !== 'logs'}>
+        {settingsTab === 'logs' && <TasksPanel
+          state={state} error={serviceError} receivedAt={receivedAt} tick={tick}
+          refresh={refresh} onClear={onClearQueue} pendingRequest={clearQueuePending}
+          onViewSource={id => { setModal(null); onViewSource?.(id); }}
+          onClose={() => setModal(null)}/>}
+      </div>}
 
       {modal?.kind === 'settings' && <div role="tabpanel" id="settings-panel-update" aria-labelledby="settings-tab-update" hidden={settingsTab !== 'update'}>
         {settingsTab === 'update' && <AppUpdatePanel state={state} refresh={refresh} unsaved={needsSave || blockUpdate}/>}
@@ -612,19 +608,6 @@ export default function Dialogs({
           </div>
         </details>
       </div>}
-
-      {modal?.kind === 'changes' && (
-        <div>
-          {changes.map(n => (
-            <div className="r-change-row" key={n.id}>
-              <strong>{n.name}</strong>
-              <div><span>{n.ip_alert.previous_ip}</span><ArrowRight size={13}/><b>{n.ip_alert.current_ip}</b></div>
-              <B variant="secondary" isDisabled={!!busy} onClick={() => task(n.id, () => post('/api/ip-ack', {node_id: n.id}))}>已知晓</B>
-            </div>
-          ))}
-          {!changes.length && <p className="r-note">暂无待确认的 IP 变化。</p>}
-        </div>
-      )}
 
       {modal?.kind === 'menu' && node && (
         <div className="production-menu">

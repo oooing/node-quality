@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/f26f4e9b-cadb-43bc-b189-98653a0670f9
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian_0.9.1_x64-setup.exe"><img src="./docs/media/download.en.png" alt="Download for Windows x64" width="227" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe"><img src="./docs/media/download.en.png" alt="Download for Windows x64" width="227" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.1">V0.9.1 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">User guide (Chinese)</a> · <a href="https://github.com/oooing/node-quality/issues">Report an issue</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">V0.9.3 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">User guide (Chinese)</a> · <a href="https://github.com/oooing/node-quality/issues">Report an issue</a></p>
 
 ## A 28 ms response. How does it hold up at night?
 
@@ -94,4 +94,4 @@ Subscriptions, settings and history stay on your PC. Tests use some data and exp
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.1/Yunjian_0.9.1_x64-setup.exe">Download for Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.1">Release notes</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Build from source (Chinese)</a> · <a href="./LICENSE">License · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.3/Yunjian_0.9.3_x64-setup.exe">Download for Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.3">Release notes</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Build from source (Chinese)</a> · <a href="./LICENSE">License · GPL-3.0</a></p>

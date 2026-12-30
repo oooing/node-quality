@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import {monitorTime as fmt, Trend, TrendHeader, TrendLegend} from './QualityTrend.jsx';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {ContextMenu} from '@astryxdesign/core/ContextMenu';
@@ -249,7 +249,7 @@ function RouteMenu({id, notify, children}) {
   </ContextMenu>;
 }
 
-function QualityList({rows, data, days, selected, open, onFavorite, favoritePending, empty, order, notify}) {
+const QualityList = memo(function QualityList({rows, data, days, selected, open, onFavorite, favoritePending, empty, order, notify}) {
   return <div className="q-table">
     <div className="q-cols q-labels">
       <span>线路</span>
@@ -268,6 +268,7 @@ function QualityList({rows, data, days, selected, open, onFavorite, favoritePend
       const rating = r.rating;
       const purityTip = rating?.different_exit ? '评分 IP 与监控出口不同' : rating ? `${purityHint} · ${fmt(rating.checked_at)}` : '无有效评分';
       const favoriteLabel = (r.favorite ? '取消收藏 ' : '收藏 ') + r.name;
+      const {cc, title} = parseNodeName(r.name);
       return <RouteMenu key={r.id} id={r.id} notify={notify}>
         <button type="button" className="q-heart" aria-pressed={r.favorite} title={favoriteLabel}
           aria-label={favoriteLabel} disabled={favoritePending(r.id)} onClick={() => onFavorite(r)}>
@@ -276,7 +277,7 @@ function QualityList({rows, data, days, selected, open, onFavorite, favoritePend
         <button type="button" className={`q-cols q-row ${selected === r.id ? 'is-selected' : ''}`}
           onClick={() => open(r.id)} aria-label={'查看质量 ' + r.name}>
           <span className="q-route" title={`${r.name} · ${r.profile}`}>
-            <span className="q-route-head"><RegionBadge cc={parseNodeName(r.name).cc} size="xs"/><strong>{parseNodeName(r.name).title}</strong></span>
+            <span className="q-route-head"><RegionBadge cc={cc} size="xs"/><strong>{title}</strong></span>
             <small>{r.profile} · {r.minutes}m</small>
           </span>
           <span className={order === 'overall' ? 'q-score' : ''}>{units(rating?.overall)}</span>
@@ -300,9 +301,49 @@ function QualityList({rows, data, days, selected, open, onFavorite, favoritePend
     })}
     {!rows.length && <div className="q-empty">{empty}</div>}
   </div>;
+});
+
+function monitorRows(data, source, metric, query, order) {
+  const monitored = data.rows.filter(r => r.minutes);
+  const favorites = monitored.filter(r => r.favorite);
+  const favoriteSources = new Set(favorites.map(r => r.profile_id));
+  const onlyFavorites = source.startsWith('favorites:');
+  const profileId = onlyFavorites ? source.slice('favorites:'.length) : source;
+  const scope = (onlyFavorites ? favorites : monitored).filter(r => !profileId || r.profile_id === profileId);
+  const empty = onlyFavorites && !scope.length ? '当前范围内暂无收藏。' : '无匹配线路';
+  const sampled = scope.filter(r => r.stats?.observations);
+  const failed = sampled.filter(r => r.stats.last?.status === 'down');
+  const metrics = [
+    ['all', '全部', scope],
+    ['down', '异常', failed],
+  ];
+  const subset = (metrics.find(([key]) => key === metric) || metrics[0])[2];
+  const search = query.trim().toLowerCase();
+  const filtered = search
+    ? subset.filter(r => [r.profile, r.name, r.stats?.ip].join(' ').toLowerCase().includes(search))
+    : [...subset];
+
+  function sortValue(row) {
+    const stats = row.stats;
+    switch (order) {
+      case 'overall': return row.rating?.overall ?? -1;
+      case 'purity': return row.rating?.purity ?? -1;
+      case 'issues': return stats?.last?.status === 'down' ? 3 : stats?.last?.status === 'unknown' ? 2 : 0;
+      case 'ip': return stats?.changes || 0;
+      case 'recent': return stats?.last?.at || 0;
+      default: return stats?.score ?? -1;
+    }
+  }
+  filtered.sort((a, b) => {
+    const left = sortValue(a), right = sortValue(b);
+    if (left !== right || left < 0 || (order !== 'quality' && order !== 'overall')) return right - left;
+    return b.stats.first - a.stats.first;
+  });
+
+  return {monitored, favorites, favoriteSources, metrics, filtered, empty};
 }
 
-export default function Quality({days, setDays, refresh, notify, profiles, onFavorite, favoritePending}) {
+export default function Quality({days, setDays, refresh, notify, enabled, profiles, onFavorite, favoritePending}) {
   const [view, setView] = useState('nodes');
   const [subscriptionOrder, setSubscriptionOrder] = useState('quality');
   const [data, setData] = useState(null);
@@ -329,7 +370,11 @@ export default function Quality({days, setDays, refresh, notify, profiles, onFav
         setFetchError('');
         setData({...overview, days, detail: detail?.rows[0]});
         if (selected && !detail?.rows[0]) { setSelected(''); notify('这条线路已移除'); }
-      } catch (e) { if (!abort.signal.aborted) setFetchError(e.message); }
+      } catch (e) {
+        if (!abort.signal.aborted) {
+          setFetchError(e.name === 'TimeoutError' ? '读取监控记录超时。' : e.message);
+        }
+      }
       if (!abort.signal.aborted) timer = setTimeout(load, selected ? 1800 : 5000);
     }
     load();
@@ -355,7 +400,7 @@ export default function Quality({days, setDays, refresh, notify, profiles, onFav
     document.getElementById('quality-tab-nodes')?.focus();
   }
 
-  async function changeFavorite(row) {
+  const changeFavorite = useCallback(async row => {
     if (favoritePending(row.id)) return;
     const saved = await onFavorite(row);
     if (!saved) return;
@@ -368,68 +413,59 @@ export default function Quality({days, setDays, refresh, notify, profiles, onFav
       })
     }));
     reload(x => x + 1);
-  }
+  }, [favoritePending, onFavorite]);
 
   const save = quality => submit('/api/settings', {quality});
   const close = () => { setEditing(false); setSelected(''); setError(''); };
-  if (!data) return <main className="r-main" role="status">{fetchError || '正在读取监控记录…'}</main>;
+  const open = useCallback(id => { setSelected(id); setError(''); }, []);
+  const rows = useMemo(() => data && monitorRows(data, source, metric, query, order),
+    [data, source, metric, query, order]);
+  const {plan} = data || {};
+  const pending = days !== data?.days;
+  const unavailable = !data || (pending && Boolean(fetchError));
+  const monitoring = plan?.enabled ?? enabled;
+  const periodName = days === 1 ? '24 小时' : days + ' 天';
+  const issue = error || fetchError || data?.error;
 
-  const {plan, active, limited} = data;
-  const monitored = data.rows.filter(r => r.minutes);
-  const favorites = monitored.filter(r => r.favorite);
-  const favoriteSources = new Set(favorites.map(r => r.profile_id));
-  const onlyFavorites = source.startsWith('favorites:');
-  const profileId = onlyFavorites ? source.slice('favorites:'.length) : source;
-  const scope = (onlyFavorites ? favorites : monitored).filter(r => !profileId || r.profile_id === profileId);
-  const empty = onlyFavorites && !scope.length ? '当前范围内暂无收藏。' : '无匹配线路';
-  const sampled = scope.filter(r => r.stats?.observations);
-  const failed = sampled.filter(r => r.stats.last?.status === 'down');
-  const working = data.rows.find(r => r.id === active);
-  const metrics = [
-    ['all', '监控', scope], ['sampled', '有效', sampled],
-    ['down', '异常', failed], ['changed', 'IP 变', sampled.filter(r => r.stats.changes > 0)]
-  ];
-  const subset = metrics.find(([key]) => key === metric)[2];
-  const filtered = subset.filter(r => [r.profile, r.name, r.stats?.ip].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-
-  function sortValue(row) {
-    const stats = row.stats;
-    switch (order) {
-      case 'overall': return row.rating?.overall ?? -1;
-      case 'purity': return row.rating?.purity ?? -1;
-      case 'issues': return stats?.last?.status === 'down' ? 3 : stats?.last?.status === 'unknown' ? 2 : 0;
-      case 'ip': return stats?.changes || 0;
-      case 'recent': return stats?.last?.at || 0;
-      default: return stats?.score ?? -1;
-    }
+  function selectPeriod(next) {
+    if (next === days && fetchError) reload(x => x + 1);
+    setFetchError('');
+    setDays(next);
   }
-  filtered.sort((a, b) => {
-    const left = sortValue(a), right = sortValue(b);
-    if (left !== right || left < 0 || (order !== 'quality' && order !== 'overall')) return right - left;
-    return b.stats.first - a.stats.first;
-  });
 
-  const issue = error || fetchError || data.error;
-
-  return <>
+  const header = (
     <header className="r-header q-view-header">
       <h1>
         <strong>监控</strong>
-        <span>{(data.used / 1000000).toFixed(2)} / {plan.daily_mb} MB{working ? ` · 检查 ${working.name}` : !plan.enabled ? ' · 已暂停' : limited ? ' · 已达预算' : ''}</span>
+        {pending && <span role="status">{fetchError ? `${periodName}加载失败` : `正在读取 ${periodName}记录…`}</span>}
       </h1>
       <QualityTabs value={view} onChange={setView}/>
       <div className="r-header-tools">
-        <Segments label="统计时段" value={days} onChange={setDays} options={ranges}/>
-        <IB icon={Settings} label="监控设置" onClick={() => { setError(''); setEditing(true); }}/>
-        <B variant={plan.enabled ? 'secondary' : 'primary'} icon={plan.enabled ? Pause : Play}
-          isDisabled={busy || (!plan.enabled && !monitored.length)}
+        <Segments label="统计时段" value={days} onChange={selectPeriod} options={ranges}/>
+        <IB icon={Settings} label="监控设置" isDisabled={unavailable} onClick={() => { setError(''); setEditing(true); }}/>
+        <B variant={monitoring ? 'secondary' : 'primary'} icon={monitoring ? Pause : Play}
+          isDisabled={unavailable || busy || (!monitoring && !rows.monitored.length)}
           onClick={() => save({...plan, enabled: !plan.enabled})}>
-          {plan.enabled ? '暂停监控' : '开启监控'}
+          {monitoring ? '暂停监控' : '开启监控'}
         </B>
       </div>
     </header>
+  );
 
-    <main className="r-main q-main">
+  if (unavailable) return <>
+    {header}
+    <main className="r-main" aria-busy={!fetchError}>
+      {fetchError && <div className="q-warning q-flex" role="alert">
+        {fetchError}
+        <B variant="secondary" onClick={() => selectPeriod(days)}>重试</B>
+      </div>}
+    </main>
+  </>;
+
+  const {favorites, favoriteSources, metrics, filtered, empty} = rows;
+  return <>
+    {header}
+    <main className="r-main q-main" aria-busy={pending} inert={pending}>
       <div className="q-view-pane" id="quality-panel-nodes" role="tabpanel"
         aria-labelledby="quality-tab-nodes" hidden={view !== 'nodes'}>
         {view === 'nodes' && <>
@@ -461,17 +497,15 @@ export default function Quality({days, setDays, refresh, notify, profiles, onFav
           {data.days === 30 && <TrendLegend days={data.days}/>}
           <QualityList rows={filtered} order={order} empty={empty} notify={notify} selected={selected}
             onFavorite={changeFavorite} favoritePending={favoritePending} data={data} days={data.days}
-            open={id => { setSelected(id); setError(''); }}/>
+            open={open}/>
         </>}
       </div>
       <div className="q-view-pane" id="quality-panel-subscriptions" role="tabpanel"
         aria-labelledby="quality-tab-subscriptions" hidden={view !== 'subscriptions'}>
         {view === 'subscriptions' && <>
           {issue && <p className="q-warning" role="alert">{issue}</p>}
-          {days === data.days
-            ? <SubscriptionQuality items={data.subscriptions} order={subscriptionOrder}
-                onOrder={setSubscriptionOrder} onInspect={inspectSubscription}/>
-            : !issue && <p role="status" className="q-muted">正在更新订阅排名…</p>}
+          <SubscriptionQuality items={data.subscriptions} order={subscriptionOrder}
+            onOrder={setSubscriptionOrder} onInspect={inspectSubscription}/>
         </>}
       </div>
     </main>

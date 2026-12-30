@@ -12,7 +12,7 @@ import {
 } from './CardMetrics.jsx';
 import {
   Activity, GitBranch, Layers, Search, Star, Folder, RefreshCw, Settings, QrCode,
-  SlidersHorizontal, ChevronDown, ChevronRight, X, Check, Radio, Plus, WifiOff, LayoutGrid
+  SlidersHorizontal, ChevronDown, ChevronRight, X, Check, Plus, WifiOff
 } from 'lucide-react';
 import {
   B, IB, PingFeedback, invertLimit, parseNodeName, RegionBadge
@@ -28,7 +28,7 @@ function latestJob(s, n) { return s.ping0_jobs?.filter(j => j.node_id === n.id &
 
 function LineCard({
   node: n, best, state, selected, canSwitch, switching,
-  qRow, qualityData, cardMetrics, onConfigureMetrics,
+  qRow, qualityData, cardMetrics,
   onFavorite, onDetail, onCheck, onSwitch, onMenu,
   onAddFailover, failoverBusy, refresh, isInspected
 }) {
@@ -111,11 +111,6 @@ function LineCard({
             </span>
           ))}
         </div>
-        <button type="button" className="cl-kpi-config-btn"
-          aria-label="自定义卡片指标" title={`自定义显示指标（当前 ${resolved.length} 列）`}
-          onClick={e => { e.stopPropagation(); onConfigureMetrics(); }}>
-          <LayoutGrid size={12}/>
-        </button>
       </div>
     )}
 
@@ -128,15 +123,15 @@ function LineCard({
           {showIpSummary && (
             <button type="button"
               className={`cl-b-ip ${qStats.changes === 0 ? 'is-stable' : ''}`}
-              title="查看出口 IP 变化历史"
-              onClick={e => { e.stopPropagation(); onDetail(n, 'changes'); }}>
+              title="查看详情与 IP 变化历史"
+              onClick={e => { e.stopPropagation(); onDetail(n); }}>
               {qStats.changes === 0 ? 'IP 稳定' : `IP 变 ${qStats.changes}`}
             </button>
           )}
         </>
       ) : (
         <span className="cl-b-no-monitor">
-          {n.ip_alert ? '出口 IP 已变 · 未开启长期监控' : '未开启长期监控 · 点击查看详情'}
+          未开启长期监控 · 点击查看详情
         </span>
       )}
     </div>
@@ -158,6 +153,7 @@ export default function App() {
     ['favorites', 'quality', 'failover'].includes(localStorage.getItem('line-view'))
       ? localStorage.getItem('line-view') : 'lines'
   );
+  const [linesExpanded, setLinesExpanded] = useState(true);
   const [query, setQuery] = useState('');
   const [others, setOthers] = useState(false);
   const [modal, setModal] = useState(null);
@@ -281,7 +277,7 @@ export default function App() {
     }
   }, [state?.ping0_jobs, notify]);
 
-  async function operate(path, body, message) {
+  const operate = useCallback(async (path, body, message) => {
     const key = path + ':' + (body?.node_id || body?.profile_id || '');
     setPending(p => new Set([...p, key]));
     try {
@@ -295,7 +291,7 @@ export default function App() {
     } finally {
       setPending(p => { const next = new Set(p); next.delete(key); return next; });
     }
-  }
+  }, [notify, refresh]);
 
   function canLeaveOrder() {
     if (view !== 'failover' || !editingOrder) return true;
@@ -305,7 +301,7 @@ export default function App() {
 
   const viewSource = id => {
     if (!canLeaveOrder()) return;
-    setProfile(id); setView('lines');
+    setProfile(id); setView('lines'); setLinesExpanded(true);
     localStorage.setItem('line-view', 'lines');
     setQuery(''); setOthers(false); setModal(null);
   };
@@ -315,7 +311,9 @@ export default function App() {
     setQuery(''); setModal(null);
   };
 
-  const onFavorite = n => operate('/api/favorite', {node_id: n.id, saved: !n.favorite}, n.favorite ? '已取消收藏' : '已加入收藏');
+  const onFavorite = useCallback(n => operate('/api/favorite',
+    {node_id: n.id, saved: !n.favorite}, n.favorite ? '已取消收藏' : '已加入收藏'), [operate]);
+  const favoritePending = useCallback(id => pending.has('/api/favorite:' + id), [pending]);
   const onCheck = n => operate('/api/check', {profile_id: n.profile_id, node_id: n.id}, '已加入检测队列');
   const onLatency = n => operate('/api/latency', {profile_id: n.profile_id, node_id: n.id}, '已安排复测延迟');
 
@@ -420,7 +418,6 @@ export default function App() {
     : '';
 
   const targets = pool.filter(canDetect);
-  const changes = pool.filter(n => n.ip_alert);
   const conditions = state.settings.recommendation;
   const sourceGroups = new Map();
   for (const p of state.profiles) {
@@ -461,7 +458,6 @@ export default function App() {
       qRow: qualityById.get(n.id),
       qualityData,
       cardMetrics,
-      onConfigureMetrics: () => setModal({kind: 'card-metrics'}),
       isInspected: modal?.kind === 'detail' && modal.id === n.id,
       onFavorite, onCheck, onLatency, onSwitch, onPing, onAddFailover, refresh,
       pingPending: pending.has('ping:' + n.id),
@@ -477,11 +473,48 @@ export default function App() {
   const purityShort = conditions.max_risk === 100 ? '不限' : `≥${invertLimit(conditions.max_risk)}`;
   const prefShort = {stability: '稳定', purity: '纯净', balanced: '综合'}[conditions.preference] || '综合';
   const ruleChip = `${purityShort} · ${regionNames.length ? regionNames.join('/') : '全部'} · ${prefShort}`;
+  const hasProfiles = state.profiles.length > 0;
+  const onClickLines = () => {
+    if (view === 'lines' && hasProfiles) {
+      setLinesExpanded(v => !v);
+      return;
+    }
+    navigate('lines');
+    if (hasProfiles) setLinesExpanded(true);
+  };
 
   return <div className="r-app production-app">
     <aside className="r-sidebar">
       <nav className="r-nav" aria-label="主导航">
-        <B label="线路" variant="ghost" icon={Layers} aria-current={view === 'lines' ? 'page' : undefined} onClick={() => navigate('lines')}>线路</B>
+        <B label="线路" variant="ghost" icon={Layers}
+          className={view === 'lines' && hasProfiles ? 'r-nav-parent is-parent-active' : 'r-nav-parent'}
+          aria-current={view === 'lines' && !hasProfiles ? 'page' : undefined}
+          aria-expanded={hasProfiles ? linesExpanded : undefined}
+          onClick={onClickLines}>
+          <span>线路</span>
+          {hasProfiles && <ChevronDown size={13} aria-hidden="true" className={'r-nav-chevron' + (linesExpanded ? ' is-open' : '')}/>}
+        </B>
+
+        {hasProfiles && linesExpanded && (
+          <div className="r-nav-sub" role="group" aria-label="订阅">
+            {[...sourceGroups].map(([client, profiles]) => (
+              <section className="r-sub-group" key={client}>
+                <div className="r-source-heading">{client}</div>
+                <div className="r-sources">{profiles.map(p => (
+                  <button key={p.id} type="button"
+                    aria-current={view === 'lines' && p.id === state.profile_id ? 'page' : undefined}
+                    className={view === 'lines' && p.id === state.profile_id ? 'is-active' : ''}
+                    onClick={() => viewSource(p.id)}>
+                    <span className="r-sub-dot" aria-hidden="true"/>
+                    <span className="r-sub-name" title={p.name}>{p.name}</span>
+                    <small>{p.node_count}</small>
+                  </button>
+                ))}</div>
+              </section>
+            ))}
+          </div>
+        )}
+
         <B label="收藏" variant="ghost" icon={Star} aria-current={view === 'favorites' ? 'page' : undefined} onClick={() => navigate('favorites')}>
           收藏<span className="r-nav-count">{state.favorites.length}</span>
         </B>
@@ -492,25 +525,9 @@ export default function App() {
         <B label="小火箭" variant="ghost" icon={QrCode} aria-haspopup="dialog" onClick={() => setModal({kind: 'mobile-link'})}>小火箭</B>
       </nav>
 
-      <nav className="production-source-scroll" aria-label="订阅">
-        {[...sourceGroups].map(([client, profiles]) => <section key={client}>
-          <div className="r-source-heading">{client}</div>
-          <div className="r-sources">{profiles.map(p => (
-            <button key={p.id} type="button"
-              aria-current={view === 'lines' && p.id === state.profile_id ? 'page' : undefined}
-              className={view === 'lines' && p.id === state.profile_id ? 'is-active' : ''}
-              onClick={() => viewSource(p.id)}>
-              <Folder size={14}/><span title={p.name}>{p.name}</span><small>{p.node_count}</small>
-            </button>
-          ))}</div>
-        </section>)}
-      </nav>
-
       <div className="production-source-manage">
-        <Tasks state={state} error={error} refresh={refresh} receivedAt={receivedAt} tick={tick}
-          pendingRequest={pending.has('/api/clear-queue:')}
-          onClear={() => operate('/api/clear-queue', {}, '已清空排队，当前检测会完成')}
-          onViewSource={viewSource}/>
+        <Tasks state={state} error={error} receivedAt={receivedAt} tick={tick}
+          onOpenLogs={() => setModal({kind: 'settings', tab: 'logs'})}/>
         <UpdateNotice update={state.app_update} open={() => setModal({kind: 'settings', tab: 'update'})}/>
         <div className="sidebar-links">
           <B variant="ghost" icon={Settings} onClick={() => setModal({kind: 'settings'})}>设置</B>
@@ -523,9 +540,8 @@ export default function App() {
       {view === 'failover' ? (
         <AIFailover days={days} setDays={setDays} onEditing={setEditingOrder} notify={notify}/>
       ) : view === 'quality' ? (
-        <Quality days={days} setDays={setDays} refresh={refresh} notify={notify}
-          profiles={state.profiles} onFavorite={onFavorite}
-          favoritePending={id => pending.has('/api/favorite:' + id)}/>
+        <Quality days={days} setDays={setDays} refresh={refresh} notify={notify} enabled={state.settings.quality?.enabled}
+          profiles={state.profiles} onFavorite={onFavorite} favoritePending={favoritePending}/>
       ) : <>
         <header className="r-header">
           <h1>
@@ -562,9 +578,10 @@ export default function App() {
                   {bestNote && <span className="cl-status-tag warn">{bestNote}</span>}
                 </div>
                 <div className="cl-filter-chips">
-                  {clashControl?.can_switch && clashControl.groups?.length > 0 && (
+                  {clashControl?.can_switch && clashControl.groups?.length > 1 && (
                     <span className="cl-group-chip" title={activeGroup?.selected ? `当前选线：${activeGroup.selected}` : '选择要换用线路的 Clash 分组'}>
                       <span className={`cl-dot ${activeGroup?.selected ? 'blue' : ''}`}/>
+                      <span className="cl-group-label">换用组</span>
                       <select className="cl-group-select" aria-label="选择要更换线路的分组"
                         value={groups[state.profile_id] || ''} disabled={!!switching}
                         onChange={e => {
@@ -579,11 +596,6 @@ export default function App() {
                       </button>
                     </span>
                   )}
-                  {changes.length > 0 && (
-                    <button type="button" className="cl-link-chip is-warn" onClick={() => setModal({kind: 'changes'})}>
-                      <Radio size={12}/>{changes.length} 条 IP 变
-                    </button>
-                  )}
                   <button type="button" className="cl-link-chip" aria-label="推荐设置" onClick={() => setModal({kind: 'filter'})}>
                     <SlidersHorizontal size={12}/><span>{ruleChip}</span>
                   </button>
@@ -593,16 +605,15 @@ export default function App() {
 
             {view === 'favorites' ? (
               <div id="favorites-grid">
-                {changes.length > 0 && (
-                  <div className="cl-fav-toolbar">
-                    <button type="button" className="cl-link-chip is-warn" onClick={() => setModal({kind: 'changes'})}>
-                      <Radio size={12}/>{changes.length} 条 IP 变
-                    </button>
-                  </div>
-                )}
                 {visibleGroups.map(nodes => (
                   <section className="production-favorite-source" key={nodes[0].profile_id}>
-                    <header><h2>{nodes[0].client} · {nodes[0].profile_name}</h2></header>
+                    <header className="cl-fav-group-head">
+                      <h2>
+                        <span className="cl-fav-group-bar" aria-hidden="true"/>
+                        <span className="cl-fav-group-name">{nodes[0].profile_name}</span>
+                        {nodes[0].client && <span className="cl-fav-group-client">{nodes[0].client}</span>}
+                      </h2>
+                    </header>
                     <div className="r-grid">{nodes.map(n => <LineCard key={n.id} {...lineProps(n, false)}/>)}</div>
                   </section>
                 ))}
@@ -646,6 +657,10 @@ export default function App() {
         onLatency={onLatency} onFavorite={onFavorite} onSwitch={onSwitch}
         controlFor={controlFor} switching={switching} onViewSource={viewSource}
         qualityById={qualityById} qualityData={qualityData}
+        onConfigureMetrics={() => setModal({kind: 'card-metrics'})}
+        serviceError={error} receivedAt={receivedAt} tick={tick}
+        onClearQueue={() => operate('/api/clear-queue', {}, '已清空排队，当前检测会完成')}
+        clearQueuePending={pending.has('/api/clear-queue:')}
         blockUpdate={editingOrder || !!switching || pending.size > 0}
       />
     )}

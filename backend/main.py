@@ -6,8 +6,10 @@ import json
 import mimetypes
 import os
 from pathlib import Path
-import secrets
 import re
+import secrets
+import select
+import socket
 import sqlite3
 import sys
 import threading
@@ -27,6 +29,15 @@ def handler(service, token, ui, updater=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
+
+        def client_disconnected(self):
+            # An aborted period switch closes the loopback HTTP connection.
+            # Peek only when readable so an active request never waits for input.
+            try:
+                readable, _, _ = select.select([self.connection], [], [], 0)
+                return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return True
 
         def send(self, payload, status=200, content_type='application/json; charset=utf-8'):
             body = json.dumps(payload, ensure_ascii=False).encode() if isinstance(payload, (dict, list)) else payload
@@ -90,8 +101,11 @@ def handler(service, token, ui, updater=None):
             elif route.path == '/api/quality':
                 try:
                     days = int(query.get('days', ['7'])[0])
-                    self.send(service.quality.overview(days, query.get('node', [None])[0],
-                                                       include_all=query.get('all') == ['1']))
+                    result = service.quality.overview(days, query.get('node', [None])[0],
+                                                      include_all=query.get('all') == ['1'],
+                                                      cancelled=self.client_disconnected)
+                    if result is not None:
+                        self.send(result)
                 except (ValueError, PanelError):
                     self.send({'error': '监控时间范围无效。'}, 400)
             elif route.path == '/api/task-log':

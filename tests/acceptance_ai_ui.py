@@ -256,9 +256,9 @@ def main():
         service.control = f.control
         service.save_settings({'quality':{'all':True,'enabled':False}})
         overview = service.quality.overview
-        def fixture_overview(days, key=None, *, include_all=False):
-            result = overview(days, key, include_all=include_all)
-            if include_all:
+        def fixture_overview(days, key=None, *, include_all=False, cancelled=None):
+            result = overview(days, key, include_all=include_all, cancelled=cancelled)
+            if result is not None and include_all:
                 for index, row in enumerate(result['rows']):
                     row['stats'] = {'score': {1: 65, 7: 69, 30: 77}[days], 'rate': 100,
                                     'mean': 1341, 'jitter': 443, 'comparisons': 3, 'changes': 0}

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     installed = '--installed' in sys.argv
-    output = ROOT / 'test-results' / ('installed-091' if installed else 'packaged-091')
+    output = ROOT / 'test-results' / ('installed-093' if installed else 'packaged-093')
     output.mkdir(parents=True, exist_ok=True)
     executable = (Path(os.environ['LOCALAPPDATA']) / 'Programs/NodeQuality/node-quality.exe'
                   if installed else ROOT / 'src-tauri/target/release/node-quality.exe')
@@ -66,7 +66,7 @@ def main():
                 expect(page.locator('.production-app')).to_be_visible(timeout=20000)
                 state = page.evaluate("""async () => (await fetch('/api/state', {
                     headers: {'X-App-Token':sessionStorage.getItem('app-token')}})).json()""")
-                assert state['version'] == '0.9.1'
+                assert state['version'] == '0.9.3'
                 assert state['desktop'] and state['app_update'] is None
                 expect(page.get_by_role('link', name='GitHub', exact=True)).to_have_attribute(
                     'href', 'https://github.com/oooing/node-quality')
@@ -111,6 +111,13 @@ def main():
                 page.screenshot(path=str(output / 'windows-shell.png'))
                 page.get_by_role('button', name='监控', exact=True).click()
                 expect(page.get_by_role('button', name='开启监控')).to_be_disabled()
+                period = page.get_by_role('group', name='统计时段')
+                for label, edge in [('30天', 1), ('24h', 0), ('7天', .5)]:
+                    width = period.bounding_box()['width']
+                    period.click(position={'x': 2 + edge * (width - 4), 'y': 2})
+                    expect(period.get_by_role('button', name=label, exact=True)).to_have_attribute('aria-pressed', 'true')
+                    expect(page.locator('.q-main')).to_have_attribute('aria-busy', 'false')
+                page.screenshot(path=str(output / 'monitor-periods.png'))
                 page.get_by_role('tab', name='订阅', exact=True).click()
                 expect(page.get_by_text('请先在设置中添加订阅。')).to_be_visible()
                 page.get_by_role('tab', name='节点', exact=True).click()
