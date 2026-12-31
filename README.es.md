@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/7930371c-90ff-44c1-9e6a-79c88ee72d86
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe"><img src="./docs/media/download.es.png" alt="Descargar para Windows x64" width="235" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe"><img src="./docs/media/download.es.png" alt="Descargar para Windows x64" width="235" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">V0.9.4 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">Guía de uso (en chino)</a> · <a href="https://github.com/oooing/node-quality/issues">Informar de un problema</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">V0.9.6 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">Guía de uso (en chino)</a> · <a href="https://github.com/oooing/node-quality/issues">Informar de un problema</a></p>
 
 ## Responde en 28 ms. ¿Y por la noche?
 
@@ -94,4 +94,4 @@ Las suscripciones, los ajustes y el historial se guardan en tu PC. Las pruebas c
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.4/Yunjian_0.9.4_x64-setup.exe">Descargar para Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.4">Notas de la versión</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Compilar desde el código fuente (en chino)</a> · <a href="./LICENSE">Licencia · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe">Descargar para Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">Notas de la versión</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Compilar desde el código fuente (en chino)</a> · <a href="./LICENSE">Licencia · GPL-3.0</a></p>

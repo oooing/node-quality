@@ -27,6 +27,17 @@ const actions = {
   remove: ['移除配置', '恢复原来的全局脚本，云鉴仍保留清单。'],
 };
 
+const TARGETS_KEY = 'ai-failover-targets';
+function loadTargets() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TARGETS_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      return {local: !!saved.local, nas: !!saved.nas, ios: !!saved.ios};
+    }
+  } catch { /* ignore */ }
+  return {local: true, nas: false, ios: false};
+}
+
 function resolveDestination({local, nas, ios}) {
   const desktop = local && nas ? 'both' : local ? 'local' : nas ? 'nas' : '';
   if (ios) return desktop ? `${desktop}-ios` : 'ios';
@@ -38,7 +49,7 @@ function MetricHeader() {
     <span>顺位</span>
     <span>线路</span>
     <div className="ai-metrics">
-      <span>综合</span><span>质量</span><span title={purityHint}>纯净</span><span>连通</span><span>IP 变</span>
+      <span>综合</span><span>质量</span><span title={purityHint}>纯净</span><span>连通</span><span>延迟</span><span>IP 变</span>
     </div>
     <span/>
   </div>;
@@ -46,7 +57,7 @@ function MetricHeader() {
 
 function Metrics({row}) {
   const {stats, rating} = row || {};
-  if (stats?.score == null && rating?.purity == null && stats?.rate == null && !stats?.comparisons) {
+  if (stats?.score == null && rating?.purity == null && stats?.rate == null && stats?.mean == null && !stats?.comparisons) {
     return <span className="ai-no-data">暂无评分</span>;
   }
   const review = rating?.different_exit ? '出口 IP 已变，沿用上次评分' : '待复查';
@@ -57,6 +68,9 @@ function Metrics({row}) {
       {units(rating?.purity)}{rating?.review && <sup aria-label="待复查">*</sup>}
     </span>
     <span aria-label="连通率">{units(stats?.rate, '%')}</span>
+    <span aria-label="延迟" title={stats?.mean != null && stats?.jitter != null ? `平均 ${stats.mean}ms · 波动 ±${stats.jitter}ms` : undefined}>
+      {units(stats?.mean, 'ms')}
+    </span>
     <span aria-label="IP 变化">{stats?.comparisons > 0 ? stats.changes : '—'}</span>
   </span>;
 }
@@ -130,7 +144,31 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
   const [ids, setIds] = useState([]);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(null);
-  const [targets, setTargets] = useState({local: true, nas: false, ios: false});
+  const [targets, setTargets] = useState(loadTargets);
+  const [deviceMeta, setDeviceMeta] = useState({nasHost: '', iosTime: ''});
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    try { localStorage.setItem(TARGETS_KEY, JSON.stringify(targets)); } catch { /* ignore */ }
+  }, [targets]);
+
+  const loadDeviceMeta = async () => {
+    const [nasData, iosData] = await Promise.all([
+      api('/api/ai-nas', {action: 'settings'}).catch(() => null),
+      api('/api/ai-shadowrocket', {action: 'settings'}).catch(() => null),
+    ]);
+    if (!aliveRef.current) return;
+    setDeviceMeta({
+      nasHost: nasData?.target?.host || '',
+      iosTime: iosData?.published?.time || '',
+    });
+  };
+
+  useEffect(() => {
+    aliveRef.current = true;
+    loadDeviceMeta();
+    return () => { aliveRef.current = false; };
+  }, []);
   const [nas, setNas] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [mobileResult, setMobileResult] = useState(null);
@@ -399,7 +437,7 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
                 onChange={v => setTargets(t => ({...t, nas: v}))}/>
             </div>
             <div className="ai-device-foot">
-              <span>MetaCubeXD · AI 分流</span>
+              <span>{deviceMeta.nasHost ? `已配置 ${deviceMeta.nasHost}` : 'MetaCubeXD · AI 分流'}</span>
               <IB icon={Settings2} label="NAS 设置" isDisabled={busy} onClick={() => openNas('manage')}/>
             </div>
           </div>
@@ -412,7 +450,7 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
                 onChange={v => setTargets(t => ({...t, ios: v}))}/>
             </div>
             <div className="ai-device-foot">
-              <span>iPhone / iPad 扫码导入</span>
+              <span>{deviceMeta.iosTime ? `上次同步 ${deviceMeta.iosTime}` : 'iPhone / iPad 扫码导入'}</span>
               <B variant="secondary" icon={QrCode} isDisabled={busy} onClick={() => openMobile('manage')}>扫码与设置</B>
             </div>
           </div>
@@ -424,17 +462,16 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
     {mobile && <Shadowrocket autoSync={mobile === 'sync'} info={info} ids={ids} valid={valid}
       destination={desktopTarget} unified={unified}
       continueNas={result => { setMobile(false); setMobileResult(result); openNas('sync'); }}
-      close={saved => { setMobile(false); load(saved); }}/>}
+      close={saved => { setMobile(false); load(saved); loadDeviceMeta(); }}/>}
 
     {nas && <NasFailover autoSync={nas === 'sync'} info={info} ids={ids} destination={desktopTarget}
       mobileResult={mobileResult} unified={unified}
       close={saved => {
         setNas(false);
         setMobileResult(null);
-        if (saved) {
-          if (destination === 'both') setTargets(t => ({...t, nas: false}));
-          load(true);
-        } else load();
+        if (saved) load(true);
+        else load();
+        loadDeviceMeta();
       }}/>}
 
     {domainsOpen && <AiDomains initialDevice={hasMobile ? 'ios' : hasNas && !targets.local ? 'nas' : 'local'} close={() => setDomainsOpen(false)}/>}

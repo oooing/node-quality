@@ -200,6 +200,26 @@ def main():
                 page.locator('.r-nav').get_by_role('button', name='监控').click()
                 expect(page.locator('.q-row')).to_have_count(7)
                 page.screenshot(path=str(output / '03-quality.png'))
+                # A press on the top half must not move the heart out from under the pointer.
+                target = lines[0]
+                row = page.get_by_role('button', name='查看质量 ' + target['name'], exact=True)
+                heart = page.locator('.q-item').filter(has=row).locator('.q-heart')
+                expect(heart).to_have_attribute('aria-pressed', 'true')
+                for saved in (False, True):
+                    heart.scroll_into_view_if_needed()
+                    box = heart.bounding_box()
+                    page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2 - 5)
+                    page.mouse.down()
+                    try:
+                        assert heart.bounding_box() == box, 'Heart moved during press'
+                    finally:
+                        page.mouse.up()
+                    expect(heart).to_have_attribute('aria-pressed', str(saved).lower())
+                    expect(heart).to_be_enabled()
+                    assert (target['id'] in service.quality.favorites()) == saved
+                    expect(page.locator('.cl-inspector')).to_have_count(0)
+                checks.append('stationary heart and persisted favorite toggles ok')
+
                 # A click near the outer edge must count even while a slower period is pending.
                 period = page.get_by_role('group', name='统计时段')
                 bars = page.locator('.q-row').first.locator('.q-trend i')
@@ -231,6 +251,17 @@ def main():
                 # 6. AI 主备页 + 3 张设备开关卡 + 141 域名搜索
                 page.locator('.r-nav').get_by_role('button', name='AI 主备').click()
                 expect(page.locator('.ai-device-card')).to_have_count(3)
+                ios = page.get_by_role('switch', name='同步小火箭')
+                expect(ios).to_have_attribute('aria-checked', 'false')
+                ios.click()
+                expect(ios).to_have_attribute('aria-checked', 'true')
+                page.locator('.r-nav').get_by_role('button', name='监控').click()
+                expect(ios).to_have_count(0)
+                page.locator('.r-nav').get_by_role('button', name='AI 主备').click()
+                expect(ios).to_have_attribute('aria-checked', 'true')
+                ios.click()
+                expect(ios).to_have_attribute('aria-checked', 'false')
+                checks.append('AI sync target survives page navigation')
                 page.screenshot(path=str(output / '04-ai-failover.png'))
                 # 打开分流域名弹窗并验证 141 条搜索
                 page.get_by_role('button', name='更多操作', exact=True).click()

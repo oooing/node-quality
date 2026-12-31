@@ -8,7 +8,7 @@
 
 ![云鉴 V0.9.1 的线路卡片，使用模拟数据](media/routes.png)
 
-*截图中的线路与 IP 均为测试数据。当前源码版本为 0.9.4，更新内容见 [CHANGELOG.md](../CHANGELOG.md)。*
+*截图中的线路与 IP 均为测试数据。当前源码版本为 0.9.6，更新内容见 [CHANGELOG.md](../CHANGELOG.md)。*
 
 ## 安装和更新
 
@@ -261,7 +261,7 @@ python scripts/fetch_engine.py
 
 `build.ps1` 在缺少前端依赖时执行 `npm --prefix frontend ci`，随后构建 React/Astryx 界面到 `ui/`，再打包 Python 后端和 Tauri 客户端。同时编译 `windows-helper/ClashSelect.cs` 并将 `clash-select.exe` 打包到后端目录。只调试换用组件时，可执行 `./scripts/build-clash-helper.ps1`。无需下载或编译 Clash 官方源码。
 
-安装包输出到 `product/云鉴_0.9.4_x64-setup.exe`。安装后从桌面或开始菜单打开，无需运行命令或记住 Web 地址。公开发布的安装包使用英文文件名。已缓存 Rust 和 npm 依赖时可用 `build.ps1 -Offline`。缺失的前端依赖使用 npm 离线缓存安装，Python 依赖和引擎仍须提前准备。
+安装包输出到 `product/云鉴_0.9.6_x64-setup.exe`。安装后从桌面或开始菜单打开，无需运行命令或记住 Web 地址。公开发布的安装包使用英文文件名。已缓存 Rust 和 npm 依赖时可用 `build.ps1 -Offline`。缺失的前端依赖使用 npm 离线缓存安装，Python 依赖和引擎仍须提前准备。
 
 安装器默认按用户安装，并可在缺少 WebView2 时下载运行时。应用内签名校验独立于 Windows Authenticode，本项目不提供商业签名证书。
 

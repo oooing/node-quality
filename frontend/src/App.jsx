@@ -69,7 +69,7 @@ function LineCard({
         </h3>
         {selected && <span className="cl-b-pill is-using">使用中</span>}
         {!selected && best && <span className="cl-b-pill is-best">首选</span>}
-        {failoverRole && (
+        {!n.missing && failoverRole && (
           <span className={`cl-b-pill ${failoverRole.primary ? 'is-failover-primary' : 'is-failover'}`} title={failoverRole.title}>
             <GitBranch size={10} strokeWidth={2} aria-hidden="true"/>{failoverRole.label}
           </span>
@@ -167,12 +167,14 @@ export default function App() {
   const [switching, setSwitching] = useState(null);
   const [cardMetrics, setCardMetrics] = useState(loadCardMetrics);
   const [qualityData, setQualityData] = useState(null);
-  const [failoverIds, setFailoverIds] = useState([]);
+  const [failoverData, setFailoverData] = useState({ids: [], lines: []});
 
   const refreshFailover = useCallback(async () => {
     try {
       const res = await api('/api/ai-failover', {}, {signal: AbortSignal.timeout(8000)});
-      if (Array.isArray(res?.ids)) setFailoverIds(res.ids);
+      if (Array.isArray(res?.ids)) {
+        setFailoverData({ids: res.ids, lines: Array.isArray(res.lines) ? res.lines : []});
+      }
     } catch { /* 读取主备清单失败不影响主列表 */ }
   }, []);
 
@@ -182,15 +184,19 @@ export default function App() {
 
   const failoverRoleById = useMemo(() => {
     const map = new Map();
-    failoverIds.forEach((id, index) => {
-      map.set(id, {
-        label: index === 0 ? '主线' : `备 ${index}`,
+    const byId = new Map(failoverData.lines.map(line => [line.id, line]));
+    failoverData.ids.forEach((id, index) => {
+      const role = {
+        label: index === 0 ? '主线' : String(index),
         primary: index === 0,
         title: index === 0 ? '已加入 AI 主备 · 主线' : `已加入 AI 主备 · 备 ${index}`,
-      });
+      };
+      map.set(id, role);
+      const metricId = byId.get(id)?.metricId;
+      if (metricId && metricId !== id) map.set(metricId, role);
     });
     return map;
-  }, [failoverIds]);
+  }, [failoverData]);
 
   const updateCardMetrics = useCallback(next => {
     setCardMetrics(next);

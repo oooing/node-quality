@@ -159,20 +159,23 @@
 
 .q-heart {
   position: absolute;
-  left: 10px;
+  left: 7px;
   top: 50%;
-  transform: translateY(-50%);
+  translate: 0 -50%;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   background: transparent;
   color: var(--ink-3);
   border: 0;
   border-radius: var(--r-xs);
 }
 .q-heart[aria-pressed=true] { color: #e11d48; }
-.q-heart:disabled { opacity: 0.45; cursor: wait; }
+/* Keep the hit area stationary from pointer down through release. */
+button.q-heart:enabled:active { transform: none; background: rgba(225, 29, 72, 0.12); }
+.q-heart:disabled { cursor: wait; }
 
 .q-route, .q-graph { min-width: 0; display: grid; gap: 2px; }
 .q-route > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
