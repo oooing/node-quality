@@ -97,13 +97,14 @@ def verify_subscriptions(page, service, output):
     quality = round(sum(r['stats']['score'] for r in rows) / len(rows), 1)
     purity_total = sum(r['rating']['purity'] for r in rows)
     purity = round(purity_total / len(rows), 1)
-    overall = (quality + 2 * purity) / 3
+    rate = round(sum(r['stats']['rate'] for r in rows) / len(rows), 1)
+    overall = (quality + 2 * purity) / 3 * (rate / 100)
     for key, label in [('purity', '纯净度'), ('overall', '综合分')]:
         order.select_option(key)
         expect(page.locator('.q-subscriptions th[aria-sort=descending]')).to_have_text(label)
         if key == 'overall':
             expect(page.locator('.q-sub-title')).to_contain_text('共 3 个节点')
-            formula = f'（{quality:.1f} + {purity:.1f} × 2）÷ 3 ≈ {overall:.1f}'
+            formula = f'（{quality:.1f} + {purity:.1f} × 2）÷ 3 × {rate:.1f}% ≈ {overall:.1f}'
             expect(page.locator('td[data-metric=overall]')).to_have_attribute('title', formula)
         else:
             expect(page.locator('.q-sub-title')).to_contain_text('3 / 3 个节点参评')

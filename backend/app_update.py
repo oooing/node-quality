@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from catalog import PanelError
 
-VERSION = '0.9.6'
+VERSION = '0.9.10'
 REPOSITORY = 'https://github.com/oooing/node-quality'
 RELEASES = REPOSITORY + '/releases'
 MANIFEST = 'Yunjian-update.json'

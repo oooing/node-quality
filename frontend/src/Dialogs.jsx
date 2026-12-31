@@ -462,10 +462,10 @@ export default function Dialogs({
 
                 <section className="cl-help-card">
                   <h3>综合分（0–100）</h3>
-                  <p className="cl-formula-eq">综合分 = (纯净度 × 2 + 监控质量) ÷ 3</p>
+                  <p className="cl-formula-eq">综合分 = (纯净度 × 2 + 监控质量) ÷ 3 × 连通率</p>
                   {qRating?.overall != null && qStats?.score != null && (
                     <p className="cl-formula-live">
-                      本线：({qRating.purity} × 2 + {qStats.score}) ÷ 3 = <strong>{qRating.overall} 分</strong>
+                      本线：({qRating.purity} × 2 + {qStats.score}) ÷ 3 × {qStats.rate}% ≈ <strong>{qRating.overall} 分</strong>
                     </p>
                   )}
                 </section>

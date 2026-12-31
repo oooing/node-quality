@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/119f4343-b26b-4877-922a-2cfc3d89e198
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe"><img src="./docs/media/download.ja.png" alt="Windows x64 版をダウンロード" width="253" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe"><img src="./docs/media/download.ja.png" alt="Windows x64 版をダウンロード" width="253" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">V0.9.6 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">利用ガイド（中国語）</a> · <a href="https://github.com/oooing/node-quality/issues">問題を報告</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">V0.9.10 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">利用ガイド（中国語）</a> · <a href="https://github.com/oooing/node-quality/issues">問題を報告</a></p>
 
 ## 遅延 28 ms の回線は夜も安定している？
 
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/119f4343-b26b-4877-922a-2cfc3d89e198
 
 ## どのサブスクリプションを更新する？
 
-「监控」で「节点」（ノード）から「订阅」（契約）に切り替え、**24 時間・7 日間・30 日間**のいずれかを選びます。動画の 18 ノードで比べると、「海湾」は接続が最も安定し、「松林」は出口 IP のリスクが低くなっています。
+「监控」で「节点」（ノード）から「订阅」（契約）に切り替え、**24 時間・7 日間・30 日間・90 日間・180 日間・365 日間**のいずれかを選びます。動画の 18 ノードで比べると、「海湾」は接続が最も安定し、「松林」は出口 IP のリスクが低くなっています。
 
 <p align="center">
   <a href="./docs/media/subscriptions.png"><img src="./docs/media/subscriptions.png" alt="直近 7 日間の品質は海湾 98.2 点、松林 94.8 点、星河 82 点" width="780" /></a>
@@ -52,9 +52,9 @@ https://github.com/user-attachments/assets/119f4343-b26b-4877-922a-2cfc3d89e198
 | --- | --- | --- |
 | 夜間の安定性 | 品質順に並べ、初回接続の成功率、遅延のばらつき、切断履歴を確認 | 「海湾」が 98.2 点で首位 |
 | 出口 IP のリスク | IP 純度は 100 から IPPure のリスクスコアを引いた値。高いほど低リスク | 「松林」が 96.5 点で首位 |
-| 両者のバランス | 契約ごとの総合点 =（品質 + IP 純度 × 2）÷ 3 | 「松林」が 95.9 点で首位 |
+| 両者のバランス | 契約ごとの総合点 =（品質 + IP 純度 × 2）÷ 3 × 接続成功率 | 「松林」が 91.5 点で首位 |
 
-品質と IP 純度はそれぞれ点数のあるノードの平均です。0 点は含め、未採点は除きます。「怎么算」で対象数と計算式を確認できます。「松林」の総合点は（94.8 + 96.5 × 2）÷ 3 ≈ 95.9 点です。
+品質と IP 純度はそれぞれ点数のあるノードの平均です。0 点は含め、未採点は除きます。「怎么算」で対象数と計算式を確認できます。新しい計算式での「松林」の総合点は（94.8 + 96.5 × 2）÷ 3 × 95.4% ≈ 91.5 点です。
 
 </details>
 
@@ -94,4 +94,4 @@ Windows 10 / 11 x64 に対応しています。ご自身の契約またはノー
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe">Windows x64 版をダウンロード</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">リリースノート</a> · <a href="./docs/guide.zh-CN.md#运行与构建">ソースからビルド（中国語）</a> · <a href="./LICENSE">ライセンス · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe">Windows x64 版をダウンロード</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">リリースノート</a> · <a href="./docs/guide.zh-CN.md#运行与构建">ソースからビルド（中国語）</a> · <a href="./LICENSE">ライセンス · GPL-3.0</a></p>

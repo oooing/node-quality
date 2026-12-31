@@ -143,7 +143,7 @@
   .q-sub-method li, .q-sub-method[data-order="overall"] li {grid-template-columns: 1fr auto}
   .q-sub-method li > span:last-child:not(:empty) {grid-column: 1 / -1}
 }
-@media (max-width: 980px) {
+@media (max-width: 1060px) {
   .r-workspace .r-header.q-view-header {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 8px;

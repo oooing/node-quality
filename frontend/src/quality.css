@@ -25,7 +25,7 @@
 .q-view-header .r-header-tools .q-segment button {
   position: relative;
   isolation: isolate;
-  width: 48px;
+  width: 46px;
   height: 100%;
   padding: 0;
   border-radius: 0;
@@ -128,7 +128,7 @@
 }
 .q-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 62px 64px 66px 70px 118px clamp(320px, 36%, 480px) 16px;
+  grid-template-columns: minmax(0, 1fr) 52px 52px 52px 60px 106px 84px clamp(270px, 32%, 480px) 16px;
   gap: 8px;
   align-items: center;
   width: 100%;
@@ -146,6 +146,7 @@
   content-visibility: auto;
   contain-intrinsic-block-size: auto 65px;
 }
+.q-coverage { white-space: nowrap; font-variant-numeric: tabular-nums; cursor: help; }
 .q-row {
   background: transparent;
   border: 0;
@@ -284,23 +285,23 @@ button.q-heart:enabled:active { transform: none; background: rgba(225, 29, 72, 0
 }
 @container quality-table (width < 1040px) {
   .q-cols {
-    grid-template-columns: minmax(0, 1fr) 48px 48px 48px 58px 112px max(300px, 36%) 14px;
+    grid-template-columns: minmax(0, 1fr) 44px 44px 44px 54px 104px 80px max(250px, 30%) 14px;
     column-gap: 6px;
   }
 }
-@container quality-table (width < 840px) {
-  .q-cols { grid-template-columns: minmax(0, 1fr) 48px 48px 48px 60px 114px 14px; }
-  .q-labels > :nth-child(7) { display: none; }
+@container quality-table (width < 900px) {
+  .q-cols { grid-template-columns: minmax(0, 1fr) 48px 48px 48px 60px 114px 82px 14px; }
+  .q-labels > :nth-child(8) { display: none; }
   .q-graph { grid-row: 2; grid-column: 1 / -2; }
   .q-item { contain-intrinsic-block-size: auto 100px; }
   .q-heart { top: 30px; }
 }
-@container quality-table (width < 560px) {
-  .q-cols { grid-template-columns: minmax(0, 1fr) 44px 44px 44px 54px 14px; }
+@container quality-table (width < 640px) {
+  .q-cols { grid-template-columns: minmax(0, 1fr) 44px 44px 44px 54px 80px 14px; }
   .q-cols > :nth-child(6) { display: none; }
 }
-@container quality-table (width < 430px) {
-  .q-cols { grid-template-columns: minmax(0, 1fr) 40px 40px 40px 14px; }
+@container quality-table (width < 480px) {
+  .q-cols { grid-template-columns: minmax(0, 1fr) 40px 40px 40px 76px 14px; }
   .q-cols > :nth-child(5) { display: none; }
   .q-graph { grid-column: 1 / -1; }
   .q-graph .q-week { gap: 3px; }

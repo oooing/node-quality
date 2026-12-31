@@ -10,7 +10,7 @@ export const DEFAULT_CARD_METRICS = ['overall', 'rate', 'latency', 'claude'];
 export const METRIC_STORAGE_KEY = 'clarity-card-metrics-v1';
 
 export const CARD_METRIC_CATALOG = [
-  {id: 'overall', label: '综合', desc: '纯净度 ⅔ + 监控质量 ⅓'},
+  {id: 'overall', label: '综合', desc: '（纯净度 × 2 + 质量）÷ 3 × 连通率'},
   {id: 'rate', label: '连通', desc: '近 7 天常规采样连通率（不含本机断网）'},
   {id: 'latency', label: '延迟', desc: '近 7 天平均延迟（未监控时为单次延迟）'},
   {id: 'claude', label: 'Claude', desc: 'Claude 出口信任度'},

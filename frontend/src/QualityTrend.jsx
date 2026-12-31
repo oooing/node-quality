@@ -21,20 +21,58 @@ const day = 86400;
 export function TrendLegend({days}) {
   return <div className="q-legend">
     {[1, 2, 3, 4, 0].map(level => <span key={level} data-level={level}>{labels[level]}</span>)}
-    {days === 30 && <span className="q-half-key" title="满格表示 24 个小时都有有效记录，半格表示只有部分小时有记录">部分时段</span>}
+    {days >= 30 && <span className="q-half-key" title="满格表示时段内每小时都有记录，半格表示只覆盖部分小时">部分时段</span>}
   </div>;
 }
 
 export function TrendHeader({data, days}) {
-  if (days !== 30) return <span>连通记录</span>;
+  if (days < 30) return <span>连通记录</span>;
   const end = data.trend_end;
-  return <span className="q-month-header" title="连通记录 · 北京时间，每格 1 天">
-    <span>{date(end - 30 * day)}</span><span>连通记录</span><span>{date(end - day)}</span>
+  return <span className="q-month-header" title={'连通记录 · 北京时间，每格 ' + (days === 365 ? '12 或 13' : days / 30) + ' 天'}>
+    <span>{date(end - days * day)}</span><span>{days > 30 ? (days === 365 ? '12–13 天/格' : days / 30 + ' 天/格') : '连通记录'}</span><span>{date(end - day)}</span>
   </span>;
 }
 
-function TrendInfo({stats, start, end, now, monthly, index, level, keepOpen, hide}) {
-  const dayLabel = date(start);
+function useTrendHover() {
+  const [index, setIndex] = useState(null);
+  const anchor = useRef(null);
+  const hideTimer = useRef(null);
+  const keepOpen = () => clearTimeout(hideTimer.current);
+  function hide() {
+    keepOpen();
+    hideTimer.current = setTimeout(() => setIndex(null), 160);
+  }
+  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  function show(i) {
+    keepOpen();
+    setIndex(i);
+  }
+  return {index, anchor, show, close: () => setIndex(null), keepOpen, hide};
+}
+
+function TrendTooltip({anchor, keepOpen, hide, children}) {
+  return <Tooltip isOpen anchorRef={anchor} delay={0} content={
+    <span className="q-trend-info" onPointerEnter={keepOpen} onPointerLeave={hide}
+      onClick={event => event.stopPropagation()}>
+      {children}
+    </span>
+  }/>;
+}
+
+export function TrendLabel({className, children, content}) {
+  const {index, anchor, show, close, keepOpen, hide} = useTrendHover();
+  return <span className={className} ref={anchor} onPointerEnter={() => show(0)}
+    onPointerLeave={hide} onPointerDown={close}>
+    {children}
+    {index !== null && <TrendTooltip anchor={anchor} keepOpen={keepOpen} hide={hide}>
+      {content}
+    </TrendTooltip>}
+  </span>;
+}
+
+function TrendInfo({stats, start, end, now, monthly, index, level}) {
+  const multi = end - start > day;
+  const dayLabel = multi ? date(start) + ' – ' + date(end - 1) : date(start);
   function local(at, seconds = true) {
     const prefix = date(at) === dayLabel ? '' : date(at) + ' ';
     return prefix + (seconds ? time(at) : time(at).slice(0, 5));
@@ -43,11 +81,10 @@ function TrendInfo({stats, start, end, now, monthly, index, level, keepOpen, hid
   const span = stats?.trend_spans?.[index];
   const hours = stats?.trend_hours?.[index];
   const events = stats?.trend_events?.[index] || [];
-  const coverage = hours === 24 ? '每小时有记录' : hours ? '部分时段' : '无有效记录';
-  const period = monthly ? (end > now ? '今天 · 截至 ' + local(now, false) : coverage)
+  const coverage = hours === (end - start) / 3600 ? '每小时有记录' : hours ? '部分时段' : '无有效记录';
+  const period = multi ? coverage : monthly ? (end > now ? '今天 · 截至 ' + local(now, false) : coverage)
     : local(start, false) + ' – ' + local(end, false);
-  return <span className="q-trend-info" onPointerEnter={keepOpen} onPointerLeave={hide}
-    onClick={event => event.stopPropagation()}>
+  return <>
     <strong>{dayLabel}　{period}</strong>
     {monthly && hours > 0 && <span>{hours} 个小时有记录
       {span && (span[0] === span[1] ? ' · ' + local(span[0]) : ' · 首末 ' + local(span[0]) + ' – ' + local(span[1]))}
@@ -59,36 +96,30 @@ function TrendInfo({stats, start, end, now, monthly, index, level, keepOpen, hid
       <span><b>{consecutive ? '连续失败' : '偶发失败'}</b>{times.map(at => local(at)).join('、')}</span>
       <span>{recovered ? '测到恢复　' + local(recovered) : '尚未测到恢复'}</span>
     </span>)}
-  </span>;
+  </>;
 }
 
 export function Trend({stats, days, data, showDates = false, className = '', stopClick = false}) {
-  const [index, setIndex] = useState(null);
-  const anchor = useRef(null);
-  const hideTimer = useRef(null);
-  const keepOpen = () => clearTimeout(hideTimer.current);
-  function hide() {
-    keepOpen();
-    hideTimer.current = setTimeout(() => setIndex(null), 160);
-  }
-  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  const {index, anchor, show, close, keepOpen, hide} = useTrendHover();
   const weekly = days === 7;
-  const monthly = days === 30;
+  const monthly = days >= 30;
   const levels = stats?.trend || Array(days === 1 ? 24 : weekly ? 28 : 30).fill(0);
   const width = days * day / levels.length;
   const now = data?.now ?? (Date.now() / 1000);
   const end = stats?.trend_end ?? data?.trend_end ?? now;
-  const startOf = i => end - (levels.length - i) * width;
+  // The backend assigns whole days to 30 blocks, including leap-year crossings.
+  const startOf = i => monthly
+    ? end - (days - Math.ceil(i * days / levels.length)) * day
+    : end - (levels.length - i) * width;
   const active = index !== null && index < levels.length && startOf(index) <= now;
   const cells = levels.map((level, i) => {
     if (weekly && startOf(i) > now) return <i key={i} className="q-future" aria-hidden="true"/>;
     const hours = stats?.trend_hours?.[i];
-    const partial = monthly && hours > 0 && hours < 24;
-    const label = date(startOf(i)) + ' ' + labels[level] + (partial ? ' · 部分时段' : '');
+    const partial = monthly && hours > 0 && hours < (startOf(i + 1) - startOf(i)) / 3600;
+    const label = date(startOf(i)) + (days > 30 ? ' – ' + date(startOf(i + 1) - 1) : '') + ' ' + labels[level] + (partial ? ' · 部分时段' : '');
     return <i key={i} ref={index === i ? anchor : null} data-level={level}
       className={partial ? 'q-partial' : undefined} aria-label={label}
-      onPointerEnter={() => { keepOpen(); setIndex(i); }}
-      onPointerDown={() => setIndex(null)}/>;
+      onPointerEnter={() => show(i)} onPointerDown={close}/>;
   });
   return <>
     <span className={`${weekly ? 'q-trend q-week' : 'q-trend'}${className ? ' ' + className : ''}`}
@@ -98,15 +129,16 @@ export function Trend({stats, days, data, showDates = false, className = '', sto
         {cells.slice(d * 4, d * 4 + 4)}
         {showDates && <span className="q-day-date">{date(startOf(d * 4))}</span>}
       </span>) : cells}
-      {active && <Tooltip key={index} isOpen anchorRef={anchor} delay={0}
-        content={<TrendInfo stats={stats} start={startOf(index)} end={startOf(index + 1)}
-          now={now} monthly={monthly} index={index} level={levels[index]} keepOpen={keepOpen} hide={hide}/>}/>}
+      {active && <TrendTooltip key={index} anchor={anchor} keepOpen={keepOpen} hide={hide}>
+        <TrendInfo stats={stats} start={startOf(index)} end={startOf(index + 1)}
+          now={now} monthly={monthly} index={index} level={levels[index]}/>
+      </TrendTooltip>}
     </span>
     {showDates && days === 1 && <span className="q-hour-dates">
       <span>{monitorTime(startOf(0))}</span><span>{monitorTime(end)}</span>
     </span>}
     {showDates && monthly && <span className="q-month-dates">
-      {[0, 7, 14, 21, 29].map(i => <span key={i} style={{gridColumn: i + 1}}>{date(startOf(i))}</span>)}
+      {[0, 7, 14, 21, 29].map(i => <span key={i} style={{gridColumn: i + 1}}>{date(i === 29 ? end - day : startOf(i))}</span>)}
     </span>}
   </>;
 }

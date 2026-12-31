@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/df652c78-94be-4622-be0d-5368b4b21786
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe"><img src="./docs/media/download.ko.png" alt="Windows x64 다운로드" width="208" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe"><img src="./docs/media/download.ko.png" alt="Windows x64 다운로드" width="208" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">V0.9.6 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">사용 가이드(중국어)</a> · <a href="https://github.com/oooing/node-quality/issues">문제 신고</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">V0.9.10 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">사용 가이드(중국어)</a> · <a href="https://github.com/oooing/node-quality/issues">문제 신고</a></p>
 
 ## 지연 시간이 28ms인 회선, 밤에도 안정적일까요?
 
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/df652c78-94be-4622-be0d-5368b4b21786
 
 ## 어떤 구독을 갱신할까요?
 
-‘监控’에서 ‘节点’(노드) 대신 ‘订阅’(구독)을 선택하세요. 최근 **24시간, 7일, 30일** 중 원하는 기간을 비교할 수 있습니다. 영상 속 18개 노드 중 하이완은 연결이 가장 안정적이고 쑹린은 출구 IP 위험도가 가장 낮습니다.
+‘监控’에서 ‘节点’(노드) 대신 ‘订阅’(구독)을 선택하세요. 최근 **24시간, 7일, 30일, 90일, 180일, 365일** 중 원하는 기간을 비교할 수 있습니다. 영상 속 18개 노드 중 하이완은 연결이 가장 안정적이고 쑹린은 출구 IP 위험도가 가장 낮습니다.
 
 <p align="center">
   <a href="./docs/media/subscriptions.png"><img src="./docs/media/subscriptions.png" alt="최근 7일 품질 점수는 하이완 98.2점, 쑹린 94.8점, 싱허 82점" width="780" /></a>
@@ -52,9 +52,9 @@ https://github.com/user-attachments/assets/df652c78-94be-4622-be0d-5368b4b21786
 | --- | --- | --- |
 | 야간 안정성 | 품질순으로 정렬한 뒤 첫 연결 성공률, 지연 시간 변동, 연결 끊김 기록 확인 | 하이완이 98.2점으로 1위 |
 | 출구 IP 위험도 | IP 순도 = 100 − IPPure 위험 점수. 높을수록 위험도가 낮음 | 쑹린이 96.5점으로 1위 |
-| 두 항목의 종합 평가 | 구독 종합 점수 = (품질 + IP 순도 × 2) ÷ 3 | 쑹린이 95.9점으로 1위 |
+| 두 항목의 종합 평가 | 구독 종합 점수 = (품질 + IP 순도 × 2) ÷ 3 × 연결 성공률 | 쑹린이 91.5점으로 1위 |
 
-품질과 IP 순도는 각각 점수가 있는 노드의 평균입니다. 0점은 포함하고 점수가 없는 노드는 제외합니다. ‘怎么算’에서 평가한 노드 수와 계산식을 확인할 수 있습니다. 쑹린의 종합 점수는 (94.8 + 96.5 × 2) ÷ 3 ≈ 95.9점입니다.
+품질과 IP 순도는 각각 점수가 있는 노드의 평균입니다. 0점은 포함하고 점수가 없는 노드는 제외합니다. ‘怎么算’에서 평가한 노드 수와 계산식을 확인할 수 있습니다. 새 공식에 따른 쑹린의 종합 점수는 (94.8 + 96.5 × 2) ÷ 3 × 95.4% ≈ 91.5점입니다.
 
 </details>
 
@@ -94,4 +94,4 @@ Windows 10 또는 11 x64와 별도의 구독이나 노드 설정이 필요합니
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe">Windows x64 다운로드</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">릴리스 노트</a> · <a href="./docs/guide.zh-CN.md#运行与构建">소스에서 빌드(중국어)</a> · <a href="./LICENSE">라이선스 · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe">Windows x64 다운로드</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">릴리스 노트</a> · <a href="./docs/guide.zh-CN.md#运行与构建">소스에서 빌드(중국어)</a> · <a href="./LICENSE">라이선스 · GPL-3.0</a></p>

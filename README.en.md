@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/f26f4e9b-cadb-43bc-b189-98653a0670f9
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe"><img src="./docs/media/download.en.png" alt="Download for Windows x64" width="227" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe"><img src="./docs/media/download.en.png" alt="Download for Windows x64" width="227" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">V0.9.6 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">User guide (Chinese)</a> · <a href="https://github.com/oooing/node-quality/issues">Report an issue</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">V0.9.10 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">User guide (Chinese)</a> · <a href="https://github.com/oooing/node-quality/issues">Report an issue</a></p>
 
 ## A 28 ms response. How does it hold up at night?
 
@@ -38,7 +38,7 @@ In the video, Xinghe’s Tokyo 03 responds in **28 ms** on a single check. Over 
 
 ## Which subscription would you renew?
 
-Switch from 节点 (Nodes) to 订阅 (Subscriptions) in the monitor. Compare the last **24 hours, 7 days or 30 days**. Across the 18 demo nodes, Haiwan offers the most reliable connections and Songlin has lower-risk exit IPs.
+Switch from 节点 (Nodes) to 订阅 (Subscriptions) in the monitor. Compare the last **24 hours, 7, 30, 90, 180 or 365 days**. Across the 18 demo nodes, Haiwan offers the most reliable connections and Songlin has lower-risk exit IPs.
 
 <p align="center">
   <a href="./docs/media/subscriptions.png"><img src="./docs/media/subscriptions.png" alt="Seven-day quality ranking with Haiwan at 98.2, Songlin at 94.8 and Xinghe at 82" width="780" /></a>
@@ -52,9 +52,9 @@ Switch from 节点 (Nodes) to 订阅 (Subscriptions) in the monitor. Compare the
 | --- | --- | --- |
 | A reliable connection at night | Sort by quality. Check first-attempt success, latency variation and outages. | Haiwan leads with 98.2. |
 | A low-risk exit IP | IP purity is 100 minus the IPPure risk score. Higher is better. | Songlin leads with 96.5. |
-| A balance of both | Subscription score = (quality + 2 × IP purity) ÷ 3. | Songlin leads with 95.9. |
+| A balance of both | Subscription score = (quality + 2 × IP purity) ÷ 3 × connectivity rate. | Songlin leads with 91.5. |
 
-Each metric averages the nodes with a score. Zeros count and missing values are skipped. Open 怎么算 to check the counts and the math. For Songlin, (94.8 + 2 × 96.5) ÷ 3 ≈ 95.9.
+Each metric averages the nodes with a score. Zeros count and missing values are skipped. Open 怎么算 to check the counts and the math. Under the new formula, Songlin scores (94.8 + 2 × 96.5) ÷ 3 × 95.4% ≈ 91.5.
 
 </details>
 
@@ -94,4 +94,4 @@ Subscriptions, settings and history stay on your PC. Tests use some data and exp
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe">Download for Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">Release notes</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Build from source (Chinese)</a> · <a href="./LICENSE">License · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe">Download for Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">Release notes</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Build from source (Chinese)</a> · <a href="./LICENSE">License · GPL-3.0</a></p>

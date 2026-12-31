@@ -12,6 +12,8 @@ from recommendations import combined_score, monitor_rating
 
 ZONE = timezone(timedelta(hours=8))
 DAY = 86400
+MONITOR_PERIODS = (1, 7, 30, 90, 180, 365)
+HISTORY_DAYS = max(MONITOR_PERIODS)
 RETRY_CREDIT = 0.5
 # Budget units are estimates including handshakes, not the ISP's billing meter.
 REQUEST_BYTES = 20000
@@ -90,6 +92,7 @@ def trend_end(days, now):
 
 def connection_trend(samples, days, now):
     bins = 24 if days == 1 else 28 if days == 7 else 30
+    # Keep calendar blocks on whole days, including the 12/13-day blocks of a year.
     width = days * DAY // bins
     end = trend_end(days, now)
     start = end - days * DAY
@@ -104,7 +107,8 @@ def connection_trend(samples, days, now):
         at = sample['at']
         if at < start or at > now:
             continue
-        index = min(bins - 1, int((at - start) // width))
+        index = (int((at - start) // DAY) * bins // days if days >= 30
+                 else min(bins - 1, int((at - start) // width)))
         if sample.get('config_change'):
             previous = None
             pending.clear()
@@ -149,7 +153,16 @@ def summarize(samples, days, now):
     valid = [s for s in samples if s['status'] != 'unknown' and s['regular']]
     passed = [s for s in valid if s['status'] == 'up']
     delays = [s['ms'] for s in passed if s.get('ms')]
-    peak = [s for s in valid if 19 <= datetime.fromtimestamp(s['at'], ZONE).hour < 23]
+    peak = []
+    observed_days, peak_days, observed_hours = set(), set(), set()
+    for s in valid:
+        local = datetime.fromtimestamp(s['at'], ZONE)
+        observed_days.add(local.date())
+        if days == 1:
+            observed_hours.add(min(23, int((s['at'] - (now - DAY)) // 3600)))
+        if 19 <= local.hour < 23:
+            peak.append(s)
+            peak_days.add(local.date())
     peak_ms = [s['ms'] for s in peak if s.get('ms')]
     avg = round(mean(delays)) if delays else None
     jitter = round(pstdev(delays)) if len(delays) >= 2 else None
@@ -216,6 +229,8 @@ def summarize(samples, days, now):
         breakdown = {'parts': parts, 'points': points, 'weight': weight, 'cap': round(rate),
                      'base': base, 'speed_score': speed_score, 'normalized': round(total)}
     return {**connection_trend(samples, days, now),
+            'monitored_days': len(observed_days), 'peak_days': len(peak_days),
+            'monitored_hours': len(observed_hours) if days == 1 else None,
             'samples': len(valid), 'observations': len(samples), 'rate': rate, 'first': first,
             'start': samples[0]['at'] if samples else None,
             'end': samples[-1]['at'] if samples else None,
@@ -272,7 +287,7 @@ def _rank_subscriptions(items, metric):
 
 
 def subscription_ranking(profiles, rows):
-    """Combine the two displayed subscription scores, each with its own coverage."""
+    """Combine the displayed subscription averages and connectivity once."""
     groups = {key: [] for key in profiles}
     for row in rows:
         if row['profile_id'] in groups:
@@ -290,18 +305,18 @@ def subscription_ranking(profiles, rows):
                                      sum(bool(r.get('review')) for r in ratings))
         # A disconnected node can still contribute to either column. Only the
         # separate count of high-scoring nodes uses individual overall scores.
+        rate = round(mean(item['rate'] for item in scored), 1) if scored else None
         overall = {
-            'score': None, 'rank': None, 'review': purity['review'],
+            'score': combined_score(purity['score'], quality['score'], rate),
+            'rank': None, 'review': purity['review'],
             'eligible': quality['eligible'] and purity['eligible'],
             'high': sum(r.get('overall') is not None and r['overall'] >= 80 for r in ratings),
         }
-        if quality['score'] is not None and purity['score'] is not None:
-            overall['score'] = round(combined_score(purity['score'], quality['score']), 1)
         ranking.append({
             'profile_id': key, 'name': profiles[key], 'nodes': len(nodes),
             'monitored': len(monitored),
             'metrics': {'quality': quality, 'purity': purity, 'overall': overall},
-            'rate': round(mean(item['rate'] for item in scored), 1) if scored else None,
+            'rate': rate,
             'first': round(mean(item['first'] for item in scored), 1) if scored else None,
         })
 
@@ -350,8 +365,8 @@ class QualityMonitor:
         if now - self.last_cleanup < 3600:
             return
         with self.lock, self.store.connect() as db:
-            db.execute('DELETE FROM quality_samples WHERE at < ?', (now - 30 * DAY,))
-            expired = [k for k, v in self.timers.items() if v['last'] < now - 30 * DAY]
+            db.execute('DELETE FROM quality_samples WHERE at < ?', (now - HISTORY_DAYS * DAY,))
+            expired = [k for k, v in self.timers.items() if v['last'] < now - HISTORY_DAYS * DAY]
             for key in expired:
                 db.execute('DELETE FROM quality_timers WHERE node=?', (key,))
                 del self.timers[key]
@@ -415,6 +430,12 @@ class QualityMonitor:
         start = end - DAY * days
         with (self.store.connect() if db is None else nullcontext(db)) as db:
             previous = None
+            # One indexed seek for the first retained scheduled result, independent of the selected window.
+            earliest = db.execute('''SELECT at FROM quality_samples
+                WHERE profile=? AND route=? AND at BETWEEN ? AND ?
+                AND json_extract(payload,'$.regular')=1 AND json_extract(payload,'$.status') IN ('up','down')
+                ORDER BY at,id LIMIT 1''',
+                (node['profile_id'], route, trend_end(HISTORY_DAYS, now) - HISTORY_DAYS * DAY, now)).fetchone()
             if detail:
                 # Recognize a change on the first sample without scoring the preceding observation.
                 prior = db.execute('''SELECT fingerprint FROM quality_samples
@@ -433,10 +454,11 @@ class QualityMonitor:
                     sample['config_change'] = True
                 samples.append(sample)
                 previous = fingerprint
-        if not samples and not clock and not detail:
+        if not samples and not clock and not detail and not earliest:
             self.cache[cache_key] = (revision, None)
             return None
         result = summarize(samples, days, now)
+        result['earliest_valid'] = earliest[0] if earliest else None
         if previous != node['fingerprint']:
             # Keep the period score, but don't report a stale exit or live status.
             result.update(last=None, ip=None, ip_at=None)
@@ -474,7 +496,7 @@ class QualityMonitor:
                 stats = self.summary(node, 7, now, db=db) or {}
                 last = stats.get('last') or {}
                 fresh = plan['enabled'] and now - last.get('at', 0) <= max(1800, minutes * 120)
-                result[node['id']] = {'minutes': minutes, 'score': stats.get('score'),
+                result[node['id']] = {'minutes': minutes, 'score': stats.get('score'), 'rate': stats.get('rate'),
                                       'status': last.get('status') if fresh else None,
                                       'fresh': bool(fresh and last.get('status') != 'unknown'),
                                       'changes': stats.get('changes', 0)}
@@ -486,8 +508,8 @@ class QualityMonitor:
         return min(regular, timer.get('retry', regular))
 
     def overview(self, days, key=None, *, include_all=False, cancelled=None):
-        if days not in (1, 7, 30):
-            raise PanelError('请选择 24 小时、7 天或 30 天。')
+        if days not in MONITOR_PERIODS:
+            raise PanelError('请选择支持的监控时段。')
         now = time.time()
         plan = self.plan
         favorites = self.favorites()

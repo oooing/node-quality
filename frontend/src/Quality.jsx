@@ -1,5 +1,5 @@
 import React, {memo, useCallback, useEffect, useMemo, useState} from 'react';
-import {monitorTime as fmt, Trend, TrendHeader, TrendLegend} from './QualityTrend.jsx';
+import {monitorTime as fmt, Trend, TrendHeader, TrendLabel, TrendLegend} from './QualityTrend.jsx';
 import {Dialog} from '@astryxdesign/core/Dialog';
 import {ContextMenu} from '@astryxdesign/core/ContextMenu';
 import {ChevronRight, Gauge, GitBranch, Pause, Play, RefreshCw, Search, Settings, Heart, X} from 'lucide-react';
@@ -9,7 +9,28 @@ import {B, IB, purityHint, parseNodeName, RegionBadge} from './shared.jsx';
 import './quality.css';
 import {QualityTabs, scoreOrders, SubscriptionQuality} from './SubscriptionQuality.jsx';
 
-export const ranges = [[1, '24h'], [7, '7天'], [30, '30天']];
+export const ranges = [[1, '24h'], ...[7, 30, 90, 180, 365].map(days => [days, days + '天'])];
+
+export function CoverageHeader({days}) {
+  const label = days === 1 ? '监控小时' : '监控天数';
+  return <TrendLabel content={<>
+    <strong>{label}　北京时间</strong>
+    <span>定期检测成功或失败都计入，未确认和额外复查不计入。</span>
+  </>}>{label}</TrendLabel>;
+}
+
+export function Coverage({days, stats}) {
+  const hourly = days === 1;
+  const count = (hourly ? stats?.monitored_hours : stats?.monitored_days) ?? 0;
+  const label = hourly ? count + '/24 小时' : count + '/' + days + ' 天';
+  return <TrendLabel className="q-coverage" content={<>
+    <strong>{hourly ? '近 24 小时' : '近 ' + days + ' 天'}　有效监测 {count} {hourly ? '小时' : '天'}</strong>
+    {stats?.earliest_valid != null && <span>最早监测（保留记录） {fmt(stats.earliest_valid)}</span>}
+    <span>有效检测 {stats?.samples ?? 0} 次</span>
+    {!hourly && <span>晚高峰覆盖 {stats?.peak_days ?? 0} 天（19–23 点）</span>}
+    <span>按北京时间统计，有定期检测结果就计入，不代表全天在线。</span>
+  </>}>{label}</TrendLabel>;
+}
 const presets = [['省流', 60, 12], ['均衡', 30, 6], ['精细', 5, 1]];
 const statuses = {up: '连通', down: '未连通', unknown: '未确认'};
 export const units = (value, unit = '') => value == null ? '—' : value + unit;
@@ -152,9 +173,10 @@ function Calculation({row, days, order, rank}) {
       <b>纯净度</b><span>{r ? `100 − ${r.risk} (IPPure)` : '无评分'}</span><strong>{units(r?.purity, ' 分')}</strong>
     </div>
     <div className="q-calc-row q-total">
-      <b>综合分</b><span>{r?.overall != null ? `(${r.purity} × 2 + ${s.score}) ÷ 3` : missingOverall}</span>
+      <b>综合分</b><span>{r?.overall != null ? `(${r.purity} × 2 + ${s.score}) ÷ 3 × ${s.rate}%` : missingOverall}</span>
       <strong>{units(r?.overall, ' 分')}</strong>
     </div>
+    {days > 30 && <p>按北京时间分为 30 格，每格 {days === 365 ? '12 或 13' : days / 30} 天。颜色取该段最差的连通状态，半格表示只覆盖部分小时，灰色表示无有效记录。</p>}
     {days === 30 && <p>按北京时间每天一格，颜色取当天最差的连通状态。满格表示 24 个小时均有记录，半格表示只测到部分小时，灰色表示没有有效记录。</p>}
   </details>;
 }
@@ -181,6 +203,7 @@ function DetailsDrawer({row, days, data, onClose, busy, error, probe, order, ran
     ['晚间连通', units(stats.peak_rate, '%'), stats.peak_ms != null ? `${stats.peak_ms} ms` : ''],
   ];
   const trendSummary = [
+    days === 1 ? '监控 ' + (stats.monitored_hours ?? 0) + '/24 小时' : '监控 ' + (stats.monitored_days ?? 0) + '/' + days + ' 天',
     stats.samples != null ? `采样 ${stats.samples} 次` : '',
     stats.outages != null ? `断线 ${stats.outages} 次` : '',
     stats.comparisons > 0 ? `IP 变 ${stats.changes} 次` : '',
@@ -278,11 +301,12 @@ const QualityList = memo(function QualityList({rows, data, days, selected, open,
   return <div className="q-table">
     <div className="q-cols q-labels">
       <span>线路</span>
-      <span className={order === 'overall' ? 'q-sorted' : ''} title="纯净度占 ⅔，质量占 ⅓">综合</span>
+      <span className={order === 'overall' ? 'q-sorted' : ''} title="（纯净度 × 2 + 质量）÷ 3 × 连通率">综合</span>
       <span className={order === 'quality' ? 'q-sorted' : ''}>质量</span>
       <span className={order === 'purity' ? 'q-sorted' : ''} title={purityHint}>纯净</span>
       <span>连通</span>
       <span>延迟</span>
+      <CoverageHeader days={days}/>
       <TrendHeader days={days} data={data}/>
       <span/>
     </div>
@@ -326,6 +350,7 @@ const QualityList = memo(function QualityList({rows, data, days, selected, open,
             {units(s?.mean)}±{units(s?.jitter, 'ms')}
             {s?.speed_median != null && <small className="q-download">↓{s.speed_median}M</small>}
           </span>
+          <Coverage days={days} stats={s}/>
           <span className="q-graph"><Trend stats={s} days={days} data={data} showDates/></span>
           <ChevronRight size={14} style={{color: 'var(--ink-3)'}}/>
         </button>
@@ -396,7 +421,7 @@ export default function Quality({days, setDays, refresh, notify, enabled, profil
     async function load() {
       try {
         const get = key => api('/api/quality?days=' + days + (key ? '&node=' + encodeURIComponent(key) : ''), undefined,
-          {signal: AbortSignal.any([abort.signal, AbortSignal.timeout(15000)])});
+          {signal: AbortSignal.any([abort.signal, AbortSignal.timeout(days > 30 ? 90000 : 15000)])});
         const [overview, detail] = await Promise.all([get(), selected ? get(selected) : null]);
         if (abort.signal.aborted) return;
         setFetchError('');
@@ -526,7 +551,7 @@ export default function Quality({days, setDays, refresh, notify, enabled, profil
 
           {issue && <p className="q-warning" role="alert">{issue}</p>}
 
-          {data.days === 30 && <TrendLegend days={data.days}/>}
+          {data.days >= 30 && <TrendLegend days={data.days}/>}
           <QualityList rows={filtered} order={order} empty={empty} notify={notify} selected={selected}
             onFavorite={changeFavorite} favoritePending={favoritePending} data={data} days={data.days}
             open={open} failoverRoleById={failoverRoleById} onFailoverChange={onFailoverChange}/>

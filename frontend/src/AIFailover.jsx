@@ -12,7 +12,7 @@ import {ClashVersions} from './ClashVersions.jsx';
 import {DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors} from '@dnd-kit/core';
 import {SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy} from '@dnd-kit/sortable';
 import {CSS} from '@dnd-kit/utilities';
-import {Segments, ranges, units} from './Quality.jsx';
+import {Coverage, CoverageHeader, Segments, ranges, units} from './Quality.jsx';
 import {api} from './api.js';
 import {B, IB, Toggle, purityHint, parseNodeName, RegionBadge} from './shared.jsx';
 import './ai-failover.css';
@@ -44,21 +44,21 @@ function resolveDestination({local, nas, ios}) {
   return desktop;
 }
 
-function MetricHeader() {
+function MetricHeader({days}) {
   return <div className="ai-head">
     <span>顺位</span>
     <span>线路</span>
     <div className="ai-metrics">
-      <span>综合</span><span>质量</span><span title={purityHint}>纯净</span><span>连通</span><span>延迟</span><span>IP 变</span>
+      <span>综合</span><span>质量</span><span title={purityHint}>纯净</span><span>连通</span><span>延迟</span><span>IP 变</span><CoverageHeader days={days}/>
     </div>
     <span/>
   </div>;
 }
 
-function Metrics({row}) {
+function Metrics({row, days}) {
   const {stats, rating} = row || {};
-  if (stats?.score == null && rating?.purity == null && stats?.rate == null && stats?.mean == null && !stats?.comparisons) {
-    return <span className="ai-no-data">暂无评分</span>;
+  if (!row) {
+    return <span className="ai-no-data">—</span>;
   }
   const review = rating?.different_exit ? '出口 IP 已变，沿用上次评分' : '待复查';
   return <span className="ai-metrics">
@@ -72,6 +72,7 @@ function Metrics({row}) {
       {units(stats?.mean, 'ms')}
     </span>
     <span aria-label="IP 变化">{stats?.comparisons > 0 ? stats.changes : '—'}</span>
+    <Coverage days={days} stats={stats}/>
   </span>;
 }
 
@@ -91,7 +92,7 @@ function LineName({line, row}) {
   </>;
 }
 
-function PriorityRow({id, index, line, row, busy, onRemove}) {
+function PriorityRow({id, index, line, row, days, busy, onRemove}) {
   const {attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging} =
     useSortable({id, disabled: busy});
   const style = {transform: CSS.Translate.toString(transform && {...transform, x: 0}), transition};
@@ -103,7 +104,7 @@ function PriorityRow({id, index, line, row, busy, onRemove}) {
       <strong className={index === 0 ? 'ai-primary' : 'ai-secondary'}>{index === 0 ? '主线' : `备 ${index}`}</strong>
     </div>
     <div className="ai-line"><LineName line={line} row={row}/></div>
-    <Metrics row={row}/>
+    <Metrics row={row} days={days}/>
     <div className="ai-row-actions">
       <IB label={'移除第' + (index + 1) + '条'} icon={X} isDisabled={busy} onClick={() => onRemove(id)}/>
     </div>
@@ -393,14 +394,14 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
             {!ids.length ? (
               <div className="ai-placeholder">暂无主备线路<br/>在线路卡片悬停点击分叉图标，或在监控页右键加入。</div>
             ) : <>
-              <MetricHeader/>
+              <MetricHeader days={days}/>
               <DndContext sensors={sensors} collisionDetection={closestCenter}
                 accessibility={{screenReaderInstructions: {draggable: '按空格开始排序，上下键移动，空格确认，Esc 取消。'}}}
                 onDragStart={() => { generation.current++; setDragging(true); }}
                 onDragCancel={() => setDragging(false)} onDragEnd={finishDrag}>
                 <SortableContext items={ids} strategy={verticalListSortingStrategy}>
                   {ids.map((id, index) => (
-                    <PriorityRow key={id} id={id} index={index}
+                    <PriorityRow days={days} key={id} id={id} index={index}
                       line={byId.get(id)} row={rows?.get(byId.get(id)?.metricId)}
                       busy={busy} onRemove={removeLine}/>
                   ))}
@@ -464,7 +465,7 @@ export default function AIFailover({days, setDays, onEditing, notify}) {
       continueNas={result => { setMobile(false); setMobileResult(result); openNas('sync'); }}
       close={saved => { setMobile(false); load(saved); loadDeviceMeta(); }}/>}
 
-    {nas && <NasFailover autoSync={nas === 'sync'} info={info} ids={ids} destination={desktopTarget}
+    {nas && <NasFailover autoSync={nas === 'sync'} info={info} ids={ids} destination={nas === 'manage' ? 'nas' : desktopTarget}
       mobileResult={mobileResult} unified={unified}
       close={saved => {
         setNas(false);

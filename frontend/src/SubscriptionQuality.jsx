@@ -33,7 +33,7 @@ const labels = {quality: '质量分', purity: '纯净度', overall: '综合分'}
 const method = {
   quality: '节点在所选时段内至少有 6 次有效采样，且首末相隔至少 30 分钟才有质量分。',
   purity: '节点纯净度 = 100 − IPPure 风险分。取最近一次有效评分，不随统计时段变化。',
-  overall: '订阅综合分 =（质量分 + 纯净度 × 2）÷ 3。用表中显示的分数计算，断线节点已有的分数照常计入。',
+  overall: '订阅综合分 =（质量分 + 纯净度 × 2）÷ 3 × 连通率。按表中数值计算，断线节点已有的分数照常计入。',
 };
 const missing = {quality: '采样不足', purity: '暂无纯净度', overall: '暂无综合分'};
 
@@ -44,11 +44,12 @@ function Coverage({item, order}) {
   return <>{item.metrics[order].scored} / {item.nodes} 个节点参评</>;
 }
 
-function overallFormula({quality, purity, overall}) {
+function overallFormula({metrics: {quality, purity, overall}, rate}) {
   if (quality.score == null && purity.score == null) return '暂无评分';
   if (quality.score == null) return '暂无质量分';
   if (purity.score == null) return '暂无纯净度';
-  return '（' + quality.score.toFixed(1) + ' + ' + purity.score.toFixed(1) + ' × 2）÷ 3 ≈ ' + overall.score.toFixed(1);
+  if (rate == null) return '暂无连通率';
+  return '（' + quality.score.toFixed(1) + ' + ' + purity.score.toFixed(1) + ' × 2）÷ 3 × ' + rate.toFixed(1) + '% ≈ ' + overall.score.toFixed(1);
 }
 
 function Calculation({items, order}) {
@@ -61,7 +62,7 @@ function Calculation({items, order}) {
       {items.map(item => {
         if (combined) return <li key={item.profile_id}>
           <span>{item.name}</span>
-          <strong>{overallFormula(item.metrics)}</strong>
+          <strong>{overallFormula(item)}</strong>
           <span>
             <span>质量分 {item.metrics.quality.scored} / {item.nodes} 个节点</span>
             <span>纯净度 {item.metrics.purity.scored} / {item.nodes} 个节点</span>
@@ -96,7 +97,7 @@ function ScoreCell({item, metric, active}) {
   }
   const review = summary.review ? '，含 ' + summary.review + ' 个待复查' : '';
   const info = metric === 'overall'
-    ? overallFormula(item.metrics)
+    ? overallFormula(item)
     : labels[metric] + ' · ' + summary.scored + ' / ' + item.nodes + ' 个节点参评' + review;
   return <td title={info} data-metric={metric}>
     <div className={active ? 'q-sub-score' : 'q-sub-value'}>

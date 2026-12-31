@@ -84,9 +84,11 @@ def _result(record):
     return {'ip': ip, 'scores': {'ippure': record['score']}, 'time': when}
 
 
-def combined_score(purity, quality):
-    """Higher is better. Keep the same relative weights as balanced recommendations."""
-    return (2 * purity + quality) / 3
+def combined_score(purity, quality, rate):
+    """Use displayed scores and final connectivity (0–100), rounding only once."""
+    if purity is None or quality is None or rate is None:
+        return None
+    return round((2 * purity + quality) / 3 * (rate / 100), 1)
 
 
 def monitor_rating(node, latest, attempt, observed, stats, now):
@@ -105,9 +107,7 @@ def monitor_rating(node, latest, attempt, observed, stats, now):
     purity = round(100 - risk, 3)
     quality = (stats or {}).get('score')
     status = ((stats or {}).get('last') or {}).get('status')
-    overall = None
-    if quality is not None and status == 'up':
-        overall = round(combined_score(purity, quality), 1)
+    overall = combined_score(purity, quality, stats.get('rate')) if status == 'up' else None
     # IPPure and monitoring may follow different routes. Flag a different exit
     # without treating it as proof that the IPPure route itself has changed.
     monitor_ip = (stats or {}).get('ip')
@@ -266,7 +266,8 @@ def rank_nodes(nodes, histories, now=None, options=None):
         quality = node.get('quality') or {}
         down = quality.get('status') == 'down'
         candidate.update(state=assessment['state'], needs_review=assessment['needs_review'] or down,
-                         quality=quality.get('score') if quality.get('fresh') else None)
+                         quality=quality.get('score') if quality.get('fresh') else None,
+                         rate=quality.get('rate') if quality.get('fresh') else None)
         candidates.append(candidate)
     counts['eligible'] = len(candidates)
 
@@ -276,8 +277,8 @@ def rank_nodes(nodes, histories, now=None, options=None):
         if options['preference'] == 'stability':
             priority = (quality is None, -(quality or 0), risk)
         elif options['preference'] == 'balanced':
-            # Neutral prior until a route has enough recent observations.
-            priority = (-combined_score(100 - risk, quality if quality is not None else 80), risk)
+            score = combined_score(100 - risk, quality, item['rate'])
+            priority = (score is None, -(score or 0), risk)
         else:
             priority = (risk,)
         return (item['needs_review'], *priority, *_history_order(item))

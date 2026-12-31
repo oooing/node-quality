@@ -90,9 +90,10 @@ def main():
             for step in range(8):
                 at = now_ts - (7 - step) * 600
                 service.quality.save(n, {
-                    'at': at, 'regular': True, 'status': 'up', 'first': True,
+                    'at': at, 'regular': True, 'status': 'down' if step == 2 else 'up',
+                    'first': step != 4, 'note': '',
                     'ms': 48 + idx * 12, 'ip': f'103.152.220.{40 + idx}', 'ip_source': 'cf',
-                }, at, 60, cost=20000)
+                }, at, 10, cost=20000)
 
         class FixtureControl:
             selection_lock = threading.RLock()
@@ -224,19 +225,47 @@ def main():
                 period = page.get_by_role('group', name='统计时段')
                 bars = page.locator('.q-row').first.locator('.q-trend i')
                 held = []
-                delayed = origin + '/api/quality?days=30'
+                delayed = origin + '/api/quality?days=365'
                 page.route(delayed, lambda route: held.append(route), times=1)
                 with page.expect_request(delayed):
                     period.click(position={'x': period.bounding_box()['width'] - 2, 'y': 2})
-                expect(period.get_by_role('button', name='30天')).to_have_attribute('aria-pressed', 'true')
+                expect(period.get_by_role('button', name='365天')).to_have_attribute('aria-pressed', 'true')
                 expect(page.locator('.q-main')).to_have_attribute('aria-busy', 'true')
-                expect(page.locator('.q-view-header h1 [role=status]')).to_contain_text('30 天')
+                expect(page.locator('.q-view-header h1 [role=status]')).to_contain_text('365 天')
                 period.click(position={'x': 2, 'y': 2})
                 expect(bars).to_have_count(24)
                 held[0].abort()
                 expect(page.locator('.q-main')).to_have_attribute('aria-busy', 'false')
-                period.get_by_role('button', name='30天').click()
-                expect(bars).to_have_count(30)
+                expect(page.locator('.q-labels')).to_contain_text('监控小时')
+                def hover_style(cell, *expected, capture=None):
+                    assert cell.get_attribute('title') is None
+                    cell.hover()
+                    tip = page.locator('.q-trend-info')
+                    expect(tip).to_be_visible()
+                    for label in expected:
+                        expect(tip).to_contain_text(label)
+                    style = tip.evaluate('''el => [el, el.parentElement].map(node => {
+                        const s = getComputedStyle(node)
+                        return [s.fontSize, s.color, s.backgroundColor, s.padding, s.gap, s.borderRadius]
+                    })''')
+                    if capture:
+                        page.screenshot(path=str(output / capture), scale='css', animations='disabled')
+                    page.mouse.move(2, 2)
+                    expect(tip).to_have_count(0)
+                    return style
+
+                reference = hover_style(bars.last)
+                quality_cell = page.locator('.q-row .q-coverage').first
+                assert hover_style(quality_cell, '近 24 小时', '有效检测') == reference
+                assert hover_style(page.locator('.q-labels').get_by_text('监控小时'), '北京时间') == reference
+                for days in (30, 90, 180, 365):
+                    period.get_by_role('button', name=f'{days}天').click()
+                    expect(bars).to_have_count(30)
+                    expect(page.locator('.q-row .q-coverage').first).to_contain_text(f'/{days} 天')
+                    expect(page.locator('.q-labels')).to_contain_text('监控天数')
+                expect(page.locator('.q-month-header')).to_contain_text('12–13 天/格')
+                page.screenshot(path=str(output / 'monitor-year.png'), scale='css')
+                assert hover_style(quality_cell, '近 365 天', '晚高峰覆盖', capture='monitor-coverage.png') == reference
                 period.get_by_role('button', name='7天').click()
                 expect(bars).to_have_count(28)
                 checks.append('period edge clicks, loading feedback and rapid switching ok')
@@ -245,12 +274,40 @@ def main():
                 expect(q_insp).to_be_visible()
                 q_insp.locator('.q-calc summary').click()
                 expect(q_insp).to_contain_text('综合分')
+                expect(q_insp.locator('.q-calc')).to_contain_text('÷ 3 × 87.5%')
                 page.keyboard.press('Escape')
-                checks.append('quality view & formula drawer ok')
+                page.get_by_role('tab', name='订阅', exact=True).click()
+                page.get_by_role('combobox', name='订阅排序').select_option('overall')
+                page.get_by_role('button', name='怎么算').click()
+                expect(page.locator('.q-sub-method')).to_contain_text('÷ 3 × 87.5%')
+                checks.append('node and subscription formulas include final connectivity')
 
+                fixture_lines = [dict(id=n['id'], metricId=n['id'], name=n['name'], profile_name='订阅测试')
+                                 for n in lines[:3]]
+                def failover_preview(route):
+                    if route.request.post_data_json:
+                        return route.fallback()
+                    route.fulfill(json={'ids': [n['id'] for n in fixture_lines],
+                                        'lines': fixture_lines, 'installed': False})
+                page.route(origin + '/api/ai-failover', failover_preview)
                 # 6. AI 主备页 + 3 张设备开关卡 + 141 域名搜索
                 page.locator('.r-nav').get_by_role('button', name='AI 主备').click()
                 expect(page.locator('.ai-device-card')).to_have_count(3)
+                expect(page.locator('.ai-head')).to_contain_text('监控天数')
+                period.get_by_role('button', name='365天').click()
+                expect(page.locator('.ai-row .q-coverage').first).to_contain_text('/365 天')
+                ai_cell = page.locator('.ai-row .q-coverage').first
+                assert hover_style(ai_cell, '最早监测', '晚高峰覆盖', capture='ai-coverage.png') == reference
+                assert hover_style(page.locator('.ai-head').get_by_text('监控天数'), '北京时间') == reference
+                checks.append('coverage tooltips match trend cells in both views')
+                for width in [780, 1180, 1360]:
+                    page.set_viewport_size({'width': width, 'height': 860})
+                    cell = page.locator('.ai-row .q-coverage').first
+                    assert cell.evaluate('(el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right < innerWidth')
+                page.get_by_role('button', name='切换记录', exact=True).click()
+                expect(page.get_by_role('group', name='记录时段').get_by_role('button', name='365天')).to_have_attribute('aria-pressed', 'true')
+                page.keyboard.press('Escape')
+                period.get_by_role('button', name='7天').click()
                 ios = page.get_by_role('switch', name='同步小火箭')
                 expect(ios).to_have_attribute('aria-checked', 'false')
                 ios.click()

@@ -6,11 +6,11 @@ from urllib.parse import quote
 from ai_failover import GROUP, SELECTOR, provider_name
 from ai_routes import EMPTY, checked_names
 from catalog import PanelError
+from quality import DAY, HISTORY_DAYS, MONITOR_PERIODS
 from clash_control import _effective_config
 
 POLL = 5
 HEALTH_INTERVAL = 15
-DAY = 86400
 PAGE_SIZE = 80
 
 
@@ -120,7 +120,7 @@ class SwitchRecorder:
         now = time.time()
         if now >= self.next_cleanup:
             with self.store.connect() as db:
-                db.execute('DELETE FROM ai_switches WHERE at < ?', (now - 30 * DAY,))
+                db.execute('DELETE FROM ai_switches WHERE at < ?', (now - HISTORY_DAYS * DAY,))
             self.next_cleanup = now + DAY
         state, group = self.reader.selection()
         if group is None:
@@ -197,7 +197,7 @@ class SwitchRecorder:
         self.live = live
 
     def history(self, days=7, before=None):
-        if days not in (1, 7, 30) or (before is not None and not 0 < before < 2**63):
+        if days not in MONITOR_PERIODS or (before is not None and not 0 < before < 2**63):
             raise ValueError('invalid history request')
         now = time.time()
         live = self.live

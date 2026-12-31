@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/0e4eb10d-0dfc-4529-bd62-d123343f4b71
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe"><img src="./docs/media/download.zh-CN.png" alt="下载 Windows x64 版" width="208" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe"><img src="./docs/media/download.zh-CN.png" alt="下载 Windows x64 版" width="208" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">V0.9.6 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">使用指南</a> · <a href="https://github.com/oooing/node-quality/issues">反馈问题</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">V0.9.10 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">使用指南</a> · <a href="https://github.com/oooing/node-quality/issues">反馈问题</a></p>
 
 ## 28 ms 的线路，晚上还稳吗？
 
@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/0e4eb10d-0dfc-4529-bd62-d123343f4b71
 
 ## 哪个订阅值得续费？
 
-在「监控」里从「节点」切到「订阅」，就能比较近 **24 小时、7 天或 30 天** 的表现。下图的 18 个节点里，海湾整体最稳，松林的出口 IP 风险更低。
+在「监控」里从「节点」切到「订阅」，就能比较近 **24 小时、7 天、30 天、90 天、180 天或 365 天** 的表现。下图的 18 个节点里，海湾整体最稳，松林的出口 IP 风险更低。
 
 <p align="center">
   <a href="./docs/media/subscriptions.png"><img src="./docs/media/subscriptions.png" alt="三个订阅按近 7 天质量分排名，海湾 98.2 分，松林 94.8 分，星河 82 分" width="780" /></a>
@@ -52,9 +52,9 @@ https://github.com/user-attachments/assets/0e4eb10d-0dfc-4529-bd62-d123343f4b71
 | --- | --- | --- |
 | 晚上稳不稳 | 按质量排序，查看一次连通率、延迟波动和断线记录 | 海湾质量最高，98.2 分 |
 | 出口 IP 风险低不低 | 纯净度 = 100 − IPPure 风险分，越高越好 | 松林纯净度最高，96.5 分 |
-| 两项都想兼顾 | 订阅综合分 =（质量 + 纯净度 × 2）÷ 3 | 松林综合分最高，95.9 分 |
+| 两项都想兼顾 | 订阅综合分 =（质量 + 纯净度 × 2）÷ 3 × 连通率 | 松林综合分最高，91.5 分 |
 
-订阅质量和纯净度分别取有分节点的平均值，0 分计入，缺分跳过。点「怎么算」可以核对参评数量和公式。松林的综合分为（94.8 + 96.5 × 2）÷ 3 ≈ 95.9。
+订阅质量和纯净度分别取有分节点的平均值，0 分计入，缺分跳过。点「怎么算」可以核对参评数量和公式。按新版公式，松林的综合分为（94.8 + 96.5 × 2）÷ 3 × 95.4% ≈ 91.5。
 
 </details>
 
@@ -94,4 +94,4 @@ https://github.com/user-attachments/assets/0e4eb10d-0dfc-4529-bd62-d123343f4b71
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe">下载 Windows x64 版</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">更新记录</a> · <a href="./docs/guide.zh-CN.md#运行与构建">从源码构建</a> · <a href="./LICENSE">开源许可 · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe">下载 Windows x64 版</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">更新记录</a> · <a href="./docs/guide.zh-CN.md#运行与构建">从源码构建</a> · <a href="./LICENSE">开源许可 · GPL-3.0</a></p>

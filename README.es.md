@@ -14,9 +14,9 @@ https://github.com/user-attachments/assets/7930371c-90ff-44c1-9e6a-79c88ee72d86
 </p>
 
 <p align="center">
-  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe"><img src="./docs/media/download.es.png" alt="Descargar para Windows x64" width="235" height="46" /></a>
+  <a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe"><img src="./docs/media/download.es.png" alt="Descargar para Windows x64" width="235" height="46" /></a>
 </p>
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">V0.9.6 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">Guía de uso (en chino)</a> · <a href="https://github.com/oooing/node-quality/issues">Informar de un problema</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">V0.9.10 · Windows x64</a> · <a href="./docs/guide.zh-CN.md">Guía de uso (en chino)</a> · <a href="https://github.com/oooing/node-quality/issues">Informar de un problema</a></p>
 
 ## Responde en 28 ms. ¿Y por la noche?
 
@@ -38,7 +38,7 @@ En el vídeo, el nodo Tokio 03 de Xinghe responde en **28 ms** en una prueba pun
 
 ## ¿Qué suscripción renovarías?
 
-En «监控», cambia de «节点» (Nodos) a «订阅» (Suscripciones). Compara las últimas **24 horas, 7 días o 30 días**. Entre los 18 nodos del vídeo, Haiwan ofrece las conexiones más estables y Songlin las IP de salida de menor riesgo.
+En «监控», cambia de «节点» (Nodos) a «订阅» (Suscripciones). Compara las últimas **24 horas, 7, 30, 90, 180 o 365 días**. Entre los 18 nodos del vídeo, Haiwan ofrece las conexiones más estables y Songlin las IP de salida de menor riesgo.
 
 <p align="center">
   <a href="./docs/media/subscriptions.png"><img src="./docs/media/subscriptions.png" alt="Calidad de los últimos siete días. Haiwan obtuvo 98,2 puntos, Songlin 94,8 y Xinghe 82." width="780" /></a>
@@ -52,9 +52,9 @@ En «监控», cambia de «节点» (Nodos) a «订阅» (Suscripciones). Compar
 | --- | --- | --- |
 | Una conexión estable por la noche | Ordena por calidad y revisa los aciertos al primer intento, la variación de la latencia y los cortes. | Haiwan gana con 98,2 puntos. |
 | Una IP de salida de bajo riesgo | Pureza de la IP = 100 − riesgo según IPPure. Cuanto más alta, mejor. | Songlin gana con 96,5 puntos. |
-| Un equilibrio entre ambas | Puntuación de la suscripción = (calidad + 2 × pureza) ÷ 3. | Songlin gana con 95,9 puntos. |
+| Un equilibrio entre ambas | Puntuación de la suscripción = (calidad + 2 × pureza) ÷ 3 × tasa de conexión. | Songlin gana con 91,5 puntos. |
 
-La calidad y la pureza son promedios de los nodos que tienen cada puntuación. Se incluyen los ceros y se omiten los datos ausentes. «怎么算» muestra el cálculo y el número de nodos. Para Songlin, (94,8 + 2 × 96,5) ÷ 3 ≈ 95,9.
+La calidad y la pureza son promedios de los nodos que tienen cada puntuación. Se incluyen los ceros y se omiten los datos ausentes. «怎么算» muestra el cálculo y el número de nodos. Con la nueva fórmula, Songlin obtiene (94,8 + 2 × 96,5) ÷ 3 × 95,4% ≈ 91,5.
 
 </details>
 
@@ -94,4 +94,4 @@ Las suscripciones, los ajustes y el historial se guardan en tu PC. Las pruebas c
 
 ---
 
-<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.6/Yunjian_0.9.6_x64-setup.exe">Descargar para Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.6">Notas de la versión</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Compilar desde el código fuente (en chino)</a> · <a href="./LICENSE">Licencia · GPL-3.0</a></p>
+<p align="center"><a href="https://github.com/oooing/node-quality/releases/download/v0.9.10/Yunjian_0.9.10_x64-setup.exe">Descargar para Windows x64</a> · <a href="https://github.com/oooing/node-quality/releases/tag/v0.9.10">Notas de la versión</a> · <a href="./docs/guide.zh-CN.md#运行与构建">Compilar desde el código fuente (en chino)</a> · <a href="./LICENSE">Licencia · GPL-3.0</a></p>

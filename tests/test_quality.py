@@ -13,7 +13,7 @@ from catalog import PanelError
 from quality import DEFAULT_PLAN, DAY, REQUEST_BYTES, normalize_plan, interval, summarize, sample_result
 from quality import subscription_ranking
 from quality_probe import heartbeat, measurements
-from recommendations import rank_nodes
+from recommendations import combined_score, rank_nodes
 from service import Service
 from test_review_policy import node, success
 from test_service import FakeNetwork, proxy
@@ -42,17 +42,32 @@ class SubscriptionRankingTests(unittest.TestCase):
         self.assertEqual([row['name'] for row in result], list('abcd'))
         a, b, c, d = (row['metrics'] for row in result)
         self.assertEqual((a['quality']['scored'], a['purity']['scored']), (2, 3))
-        self.assertEqual([a[k]['score'] for k in ('quality', 'purity', 'overall')], [93, 40, 57.7])
+        self.assertEqual([a[k]['score'] for k in ('quality', 'purity', 'overall')], [93, 40, 54.8])
         self.assertEqual([a[k]['rank'] for k in ('quality', 'purity', 'overall')], [1, 3, 3])
         self.assertEqual((a['purity']['review'], a['overall']['review']), (1, 1))
-        self.assertEqual((b['overall']['rank'], b['overall']['score'], b['overall']['high']), (1, 86, 2))
+        self.assertEqual((b['overall']['rank'], b['overall']['score'], b['overall']['high']), (1, 81.7, 2))
         self.assertEqual((b['purity']['rank'], b['purity']['score'], b['overall']['review']), (2, 94.5, 1))
         self.assertEqual((c['purity']['rank'], c['overall']['rank'], c['quality']['score']), (1, 2, 12))
         self.assertTrue(all(v['score'] is None and v['rank'] is None for v in d.values()))
 
+    def test_connectivity_changes_overall_rank_without_changing_components(self):
+        self.assertEqual(combined_score(100, 70, 70), 63)
+        self.assertEqual(combined_score(80, 95, 100), 85)
+        self.assertEqual(combined_score(39, 64, 96.2), 45.5)
+        self.assertIsNone(combined_score(100, 70, None))
+        rows = [
+            {'profile_id': k, 'minutes': 10, 'stats': {'score': q, 'rate': rate, 'first': 50},
+             'rating': {'purity': p, 'overall': combined_score(p, q, rate)}}
+            for k, p, q, rate in [('a', 100, 70, 70), ('b', 80, 95, 100)]
+        ]
+        result = {r['profile_id']: r['metrics'] for r in subscription_ranking({'a':'A', 'b':'B'}, rows)}
+        self.assertEqual(result['a']['overall']['score'], 63)
+        self.assertEqual(result['b']['overall']['score'], 85)
+        self.assertEqual([result['a'][k]['rank'] for k in ('quality', 'purity', 'overall')], [2, 1, 2])
+
     def test_overall_uses_rounded_columns_even_when_all_nodes_are_down(self):
         rows = [
-            {'profile_id': 'a', 'minutes': 30, 'stats': {'score': quality, 'rate': 0, 'first': 0},
+            {'profile_id': 'a', 'minutes': 30, 'stats': {'score': quality, 'rate': 100, 'first': 0, 'last': {'status': 'down'}},
              'rating': {'purity': purity, 'overall': None}}
             for quality, purity in [(50, 40), (50, 40), (51, 41)]
         ]
@@ -64,8 +79,13 @@ class SubscriptionRankingTests(unittest.TestCase):
         result = scores()
         self.assertEqual([result[k]['score'] for k in ('quality', 'purity', 'overall')], [50.3, 40.3, 43.6])
         self.assertEqual(result['overall']['rank'], 1)
+        rows[0]['stats']['rate'] = 82.6
+        self.assertEqual(scores()['overall']['score'], 41.1)
+        for row in rows:
+            row['stats']['rate'] = 0
+        self.assertEqual(scores()['overall']['score'], 0)
         rows[0]['rating'] = rows[1]['rating'] = None
-        self.assertEqual(scores()['overall']['score'], 44.1)
+        self.assertEqual(scores()['overall']['score'], 0)
         self.assertIsNone(scores()['overall']['rank'])
         rows[2]['rating'] = None
         self.assertIsNone(scores()['overall']['score'])
@@ -177,7 +197,7 @@ class QualityTests(unittest.TestCase):
         self.monitor.save(self.node, {'status':'down', 'note':'timeout'}, now, 5)
         self.assertIsNone(rating()['overall'])
         metrics = subscription()
-        self.assertEqual(metrics['overall']['score'], round((metrics['quality']['score'] + 2 * 88) / 3, 1))
+        self.assertEqual(metrics['overall']['score'], round((metrics['quality']['score'] + 2 * 88) / 3 * 0.875, 1))
         self.assertEqual(rating()['purity'], 88)
         changed = dict(success(hours=.5), fingerprint=self.node['fingerprint'], status='error',
                        observed_ip='203.0.113.99', connectivity={'status':'ok'})
@@ -187,6 +207,23 @@ class QualityTests(unittest.TestCase):
         self.service.store.add(self.node, dict(changed, checked_at=success(hours=.1)['checked_at'],
                                                observed_ip=None, connectivity={'status':'timeout'}))
         self.assertIsNone(rating())
+
+    def test_connected_node_and_subscription_use_final_rate_once(self):
+        self.plan()
+        self.service.store.add(self.node, dict(success(score=12), fingerprint=self.node['fingerprint']))
+        now = time.time()
+        for i in range(10):
+            self.monitor.save(self.node, {'status': 'down' if i == 3 else 'up',
+                              'first': i != 4, 'ms': 50, 'note': ''}, now - (10-i)*600, 5)
+        data = self.monitor.overview(1)
+        row, sub = data['rows'][0], data['subscriptions'][0]
+        stats = row['stats']
+        self.assertEqual((stats['rate'], stats['first']), (90, 80))
+        expected = round((88 * 2 + stats['score']) / 3 * 0.90, 1)
+        self.assertEqual(row['rating']['overall'], expected)
+        self.assertEqual(sub['metrics']['overall']['score'], expected)
+        self.assertEqual(sub['metrics']['purity']['score'], 88)
+        self.assertEqual(sub['metrics']['quality']['score'], stats['score'])
 
     def test_week_uses_six_previous_dates_and_today_for_chart_and_totals(self):
         from datetime import datetime
@@ -234,6 +271,42 @@ class QualityTests(unittest.TestCase):
         for days, count in ((7, 4), (30, 5)):
             self.assertEqual(self.monitor.summary(self.node, days, now + 600)['samples'], count)
             self.assertEqual(self.monitor.summary(self.node, days, midnight + DAY)['samples'], count - 1)
+
+    def test_long_windows_keep_whole_days_and_count_only_scheduled_results(self):
+        midnight = 21000 * DAY - 8 * 3600
+        now = midnight + 21 * 3600
+        valid = {'status': 'up', 'first': True, 'note': ''}
+        for offset in (366, 364, 352, 351, 179, 89, 30, 1, 0):
+            self.monitor.save(self.node, valid, midnight - offset * DAY, 5)
+        self.monitor.save(self.node, dict(valid, status='down'), now, 5)
+        self.monitor.cleanup(now)
+        with patch('quality.time.time', return_value=now):
+            for days, count in [(7, 2), (30, 2), (90, 4), (180, 5), (365, 8)]:
+                stats = self.monitor.overview(days)['rows'][0]['stats']
+                self.assertEqual(stats['monitored_days'], count)
+                self.assertEqual(stats['samples'], count + 1)
+                self.assertEqual(stats['peak_days'], 1)
+                self.assertEqual(stats['earliest_valid'], midnight - 364 * DAY)
+            self.assertEqual(len(stats['trend']), 30)
+            self.assertEqual([c[0] for c in stats['trend_counts'][:2]], [2, 1])
+            self.assertEqual(stats['trend'][-1], 3)
+            with self.monitor.store.connect() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM quality_samples').fetchone()[0], 9)
+            with self.assertRaises(PanelError):
+                self.monitor.overview(366)
+
+    def test_coverage_excludes_unknown_and_followups_across_midnight(self):
+        midnight = 21000 * DAY - 8 * 3600
+        now = midnight + 300
+        regular = dict(regular=True, status='up', first=True, note='')
+        samples = [dict(regular, at=midnight - 2 * DAY, status='unknown'),
+                   dict(regular, at=midnight - DAY, regular=False),
+                   dict(regular, at=midnight - 1), dict(regular, at=midnight),
+                   dict(regular, at=now)]
+        stats = summarize(samples, 365, now)
+        self.assertEqual((stats['monitored_days'], stats['samples'], stats['peak_days']), (2, 3, 0))
+        self.assertEqual(summarize(samples[-3:], 1, now)['monitored_hours'], 1)
+        self.assertEqual(summarize([], 90, now)['monitored_days'], 0)
 
     def test_period_rollup_and_score_explanation(self):
         self.plan()
@@ -403,6 +476,8 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(sample_result({'connectivity':{'status':'ok'},'retried':True})['first'],False)
         self.assertIsNone(summarize([],1,now)['rate'])
         self.monitor.cleanup(now+31*DAY)
+        self.assertEqual(self.monitor.overview(365,self.key)['rows'][0]['stats']['observations'],10)
+        self.monitor.cleanup(now+366*DAY)
         self.assertEqual(self.monitor.overview(7,self.key)['rows'][0]['stats']['observations'],0)
 
     def test_backoff_recovery_and_daily_sampling(self):
@@ -453,13 +528,18 @@ class QualityTests(unittest.TestCase):
         self.assertEqual((stats['changes'],stats['comparisons'],stats['events']),(0,1,[]))
 
     def test_recommendation_keeps_risk_filter_and_preference(self):
-        a = dict(node('a',success(score=5)),quality={'fresh':True,'score':52,'status':'up'})
-        b = dict(node('b',success(score=14)),quality={'fresh':True,'score':98,'status':'up'})
+        a = dict(node('a',success(score=5)),quality={'fresh':True,'score':52,'rate':100,'status':'up'})
+        b = dict(node('b',success(score=14)),quality={'fresh':True,'score':98,'rate':100,'status':'up'})
         def best(preference):
             return rank_nodes([a,b],{},options={'preference':preference})['items'][0]['id']
         self.assertEqual(best('stability'),'b')
         self.assertEqual(best('purity'),'a')
         self.assertEqual(best('balanced'),'b')
+        a['quality'].update(score=85, rate=100)
+        self.assertEqual(best('balanced'),'a')
+        a['quality']['rate'] = 85
+        self.assertEqual(best('balanced'),'b')
+        self.assertEqual(best('purity'),'a')
         b['quality']['status']='down'
         self.assertEqual(best('stability'),'a')
 

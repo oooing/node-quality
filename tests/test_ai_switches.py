@@ -69,6 +69,13 @@ class SwitchHistoryTests(unittest.TestCase):
         self.assertEqual(measurements(node, 'probe'), [(self.start, False)])
         self.assertEqual(measurements(node, 'missing'), [])
 
+    def test_long_history_windows(self):
+        with self.recorder.store.connect() as db:
+            db.executemany('INSERT INTO ai_switches(at,kind,node) VALUES (?, ?, ?)',
+                           [(self.start - n * DAY, 'up', 'T') for n in (60, 150, 300, 366)])
+        for days, count in ((30, 0), (90, 1), (180, 2), (365, 3)):
+            self.assertEqual(len(self.recorder.history(days)['events']), count)
+
     def test_window_and_cursor(self):
         with self.recorder.store.connect() as db:
             db.executemany('INSERT INTO ai_switches(at,kind,node) VALUES (?, ?, ?)',
